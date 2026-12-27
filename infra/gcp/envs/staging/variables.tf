@@ -54,12 +54,6 @@ variable "create_workloads" {
   default     = false
 }
 
-variable "worker_instances" {
-  description = "Worker pool instances (0 pauses the jobs and their cost)."
-  type        = number
-  default     = 1
-}
-
 variable "fcm_project_id" {
   description = "Firebase project for push reminders; empty disables push."
   type        = string
@@ -99,4 +93,22 @@ variable "ai_settings" {
     circuit_cooldown                = optional(string, "1m")
   })
   default = {}
+}
+
+variable "api_max_instances" {
+  description = "Upper bound of API instances (cost and DB connection guard; see the connection budget in main.tf)."
+  type        = number
+  default     = 2
+}
+
+variable "worker_max_instances" {
+  description = "Upper bound of on-demand worker instances (DB connection guard; see the connection budget in main.tf)."
+  type        = number
+  default     = 1
+}
+
+variable "db_max_connections" {
+  description = "PostgreSQL max_connections; db-f1-micro defaults to 25, too few for the API and worker pools."
+  type        = number
+  default     = 100
 }

@@ -1,9 +1,8 @@
 # module_subscriptions metrics and alerts (runbooks/subscriptions.md, Alerts; M7-4.5),
 # from the backend's structured log lines (jsonPayload.event). They exist only when the
-# module is enabled. Cloud Logging names worker pool resources as cloud_run_workerpool /
-# workerpool_name (the Monitoring API spells them cloud_run_worker_pool / worker_pool_name).
+# module is enabled. API and worker HTTP logs both use cloud_run_revision.
 locals {
-  subscriptions_workload_filter = "(resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.name_prefix}-api\") OR (resource.type=\"cloud_run_workerpool\" AND resource.labels.workerpool_name=\"${var.name_prefix}-worker\")"
+  subscriptions_workload_filter = "resource.type=\"cloud_run_revision\" AND (resource.labels.service_name=\"${var.name_prefix}-api\" OR resource.labels.service_name=\"${var.name_prefix}-worker\")"
 
   subscriptions_age_bounds = [60, 300, 600, 900, 1800, 3600, 21600, 43200, 86400, 172800, 604800]
 
@@ -311,7 +310,7 @@ resource "google_monitoring_alert_policy" "subscription_worker_absent" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "The worker logged no subscriptions_reconcile_heartbeat for 15 minutes: it is down or the job is stuck, and no backlog, sweep or refund alert can fire meanwhile. Check the worker pool's logs and revisions. runbooks/subscriptions.md, Alerts."
+    content   = "The worker logged no subscriptions_reconcile_heartbeat for 15 minutes: it is down or the job is stuck, and no backlog, sweep or refund alert can fire meanwhile. Check the worker service's logs and revisions. runbooks/subscriptions.md, Alerts."
     mime_type = "text/markdown"
   }
   notification_channels = var.alert_notification_channels

@@ -77,6 +77,16 @@ resource "google_sql_database_instance" "this" {
       name  = "log_parameter_max_length_on_error"
       value = "0"
     }
+
+    # db-f1-micro defaults to 25 connections; the env sizes the API/worker pools
+    # against this value (see the env's connection budget locals and tests).
+    dynamic "database_flags" {
+      for_each = var.max_connections == null ? [] : [var.max_connections]
+      content {
+        name  = "max_connections"
+        value = tostring(database_flags.value)
+      }
+    }
   }
 
   # Deleting the instance loses every backup with it (REL-09 F4). Tearing an

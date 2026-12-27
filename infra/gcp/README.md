@@ -11,7 +11,7 @@ modules/
   network/   VPC, Cloud Run subnet (Direct VPC egress), private services access
   database/  Cloud SQL PostgreSQL 18, private IP, backups + PITR in-region; no users
   app/       service accounts, Secret Manager (declared, never valued), api service,
-             worker pool, migrate job
+             worker service, migrate job
   ci/        Workload Identity Federation for GitHub Actions, deployer SA, Artifact Registry
 envs/
   staging/   scales to zero; owns the image registry; deploys from dev
