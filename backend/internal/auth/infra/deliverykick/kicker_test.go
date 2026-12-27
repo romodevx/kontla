@@ -2,7 +2,6 @@ package deliverykick_test
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,9 +21,9 @@ type mutableClock struct{ now time.Time }
 
 func (c *mutableClock) Now() time.Time { return c.now }
 
-func TestKicker_postsTaskWithOIDCAndCachesMetadataToken(t *testing.T) {
+func TestKicker_postsQueueRoutedTaskAndCachesMetadataToken(t *testing.T) {
 	metadataCalls, taskCalls := 0, 0
-	var gotBody map[string]any
+	var gotBody []byte
 	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		metadataCalls++
 		assert.Equal(t, http.MethodGet, r.Method)
@@ -37,14 +36,13 @@ func TestKicker_postsTaskWithOIDCAndCachesMetadataToken(t *testing.T) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "/v2/projects/p/locations/l/queues/q/tasks", r.URL.Path)
 		assert.Equal(t, "Bearer access-1", r.Header.Get("Authorization"))
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+		gotBody, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer tasks.Close()
 	clk := &mutableClock{now: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	kicker, err := deliverykick.New(deliverykick.Config{
 		Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
-		InvokerServiceAccount: "worker-invoker@example.iam.gserviceaccount.com", Audience: "https://worker.example",
 		TasksBaseURL: tasks.URL + "/v2", MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clk,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -55,10 +53,7 @@ func TestKicker_postsTaskWithOIDCAndCachesMetadataToken(t *testing.T) {
 
 	assert.Equal(t, 1, metadataCalls)
 	assert.Equal(t, 2, taskCalls)
-	assert.Equal(t, "POST", gotBody["task"].(map[string]any)["httpRequest"].(map[string]any)["httpMethod"])
-	request := gotBody["task"].(map[string]any)["httpRequest"].(map[string]any)
-	assert.Equal(t, "https://worker.example/jobs/auth_email_delivery", request["url"])
-	assert.Equal(t, map[string]any{"serviceAccountEmail": "worker-invoker@example.iam.gserviceaccount.com", "audience": "https://worker.example"}, request["oidcToken"])
+	assert.JSONEq(t, `{"task":{"httpRequest":{"httpMethod":"POST","url":"https://worker.example/jobs/auth_email_delivery"}}}`, string(gotBody))
 }
 
 func TestKicker_refreshesTokenBeforeExpiry(t *testing.T) {
@@ -73,7 +68,6 @@ func TestKicker_refreshesTokenBeforeExpiry(t *testing.T) {
 	clk := &mutableClock{now: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	kicker, err := deliverykick.New(deliverykick.Config{
 		Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
-		InvokerServiceAccount: "worker@example.iam.gserviceaccount.com", Audience: "https://worker.example",
 		TasksBaseURL: tasks.URL + "/v2", MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clk,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -87,25 +81,57 @@ func TestKicker_refreshesTokenBeforeExpiry(t *testing.T) {
 func TestKicker_logsOnlyStatusForTaskFailure(t *testing.T) {
 	var logged strings.Builder
 	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"access_token":"secret-token","expires_in":3600}`)
+		_, _ = io.WriteString(w, `{"access_token":"ya29.metadata-secret","expires_in":3600}`)
 	}))
 	defer metadata.Close()
 	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = io.WriteString(w, "private response body")
+		_, _ = io.WriteString(w, "private response body ana@example.mx deadbeef 123456")
 	}))
 	defer tasks.Close()
 	kicker, err := deliverykick.New(deliverykick.Config{
 		Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
-		InvokerServiceAccount: "worker@example.iam.gserviceaccount.com", Audience: "https://worker.example",
 		TasksBaseURL: tasks.URL + "/v2", MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clock.NewFixed(time.Now()),
 		Logger: slog.New(slog.NewTextHandler(&logged, nil)),
 	})
 	require.NoError(t, err)
 	kicker.Kick(t.Context())
 	assert.Contains(t, logged.String(), "403")
-	assert.NotContains(t, logged.String(), "private response body")
-	assert.NotContains(t, logged.String(), "secret-token")
+	for _, secret := range []string{"private response body", "ana@example.mx", "deadbeef", "123456", "ya29.", "Bearer"} {
+		assert.NotContains(t, logged.String(), secret)
+	}
+	assert.Contains(t, logged.String(), "level=WARN")
+}
+
+func TestKicker_logsSanitizedWarningOnTimeout(t *testing.T) {
+	var logged strings.Builder
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"access_token":"metadata-secret","expires_in":3600}`)
+	}))
+	defer metadata.Close()
+	releaseTask := make(chan struct{})
+	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-releaseTask
+	}))
+	defer func() {
+		close(releaseTask)
+		tasks.Close()
+	}()
+	kicker, err := deliverykick.New(deliverykick.Config{
+		Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
+		TasksBaseURL: tasks.URL + "/v2", MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clock.NewSystem(),
+		Logger: slog.New(slog.NewTextHandler(&logged, nil)),
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	kicker.Kick(ctx)
+
+	assert.Contains(t, logged.String(), "level=WARN")
+	assert.Contains(t, logged.String(), "cloud_tasks")
+	for _, secret := range []string{"ana@example.mx", "deadbeef", "123456", "metadata-secret", "Bearer", "private response body"} {
+		assert.NotContains(t, logged.String(), secret)
+	}
 }
 
 func TestKicker_respectsCanceledContext(t *testing.T) {
@@ -117,7 +143,6 @@ func TestKicker_respectsCanceledContext(t *testing.T) {
 	defer tasks.Close()
 	kicker, err := deliverykick.New(deliverykick.Config{
 		Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
-		InvokerServiceAccount: "worker@example.iam.gserviceaccount.com", Audience: "https://worker.example",
 		TasksBaseURL: tasks.URL + "/v2", MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clock.NewSystem(),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})

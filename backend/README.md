@@ -52,12 +52,10 @@ Configuration is read from the environment (`internal/platform/config`):
 | `TRUSTED_PROXY_HOPS` | `0` in dev; **required** in staging/production | reverse proxies appending to `X-Forwarded-For`; `0` keys by the TCP peer (behind Cloud Run/a load balancer that would be one bucket for every client) |
 | `AUTH_DELIVERY_TASKS_QUEUE` | required outside dev | Cloud Tasks queue resource name: `projects/<project>/locations/<location>/queues/<queue>` |
 | `AUTH_DELIVERY_TASKS_URL` | required outside dev | HTTPS worker URL ending in `/jobs/auth_email_delivery` |
-| `AUTH_DELIVERY_TASKS_INVOKER` | required outside dev | service account email Cloud Tasks uses for its OIDC token |
-| `AUTH_DELIVERY_TASKS_AUDIENCE` | required outside dev | HTTPS audience checked by the private worker |
 
-All four auth delivery task settings must be set together. In dev, leaving all four unset
-uses a no-op kicker and the local worker's five-second outbox poll; partial settings fail
-startup in every environment.
+Both auth delivery task settings must be set together. In dev, leaving both unset uses a
+no-op kicker and the local worker's five-second outbox poll; partial settings fail startup in
+every environment. The queue supplies the worker OIDC identity and enforces the target URL.
 
 `GET /healthz` answers 200 while the process serves; the body says whether the database is
 reachable (a bounded `SELECT 1` on the kt_app pool; `degraded`/`unreachable` when it fails). Every flagged

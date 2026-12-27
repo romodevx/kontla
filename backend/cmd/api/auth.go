@@ -97,7 +97,6 @@ func newAuthModule(w authWiring) (authModule, error) {
 	if !w.deliveryTasks.Noop {
 		kicker, err = deliverykick.New(deliverykick.Config{
 			Queue: w.deliveryTasks.Queue, TargetURL: w.deliveryTasks.URL,
-			InvokerServiceAccount: w.deliveryTasks.Invoker, Audience: w.deliveryTasks.Audience,
 			Clock: clk, Logger: w.logger,
 		})
 		if err != nil {

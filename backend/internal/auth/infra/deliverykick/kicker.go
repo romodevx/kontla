@@ -27,24 +27,23 @@ const (
 
 // Config contains the task target and optional HTTP endpoints for tests.
 type Config struct {
-	Queue                 string
-	TargetURL             string
-	InvokerServiceAccount string
-	Audience              string
-	TasksBaseURL          string
-	MetadataBaseURL       string
-	HTTPClient            *http.Client
-	Clock                 clock.Clock
-	Logger                *slog.Logger
+	Queue           string
+	TargetURL       string
+	TasksBaseURL    string
+	MetadataBaseURL string
+	HTTPClient      *http.Client
+	Clock           clock.Clock
+	Logger          *slog.Logger
 }
 
 // Kicker creates one Cloud Task per call. Calls are safe for concurrent use.
 type Kicker struct {
-	queue, targetURL, invoker, audience string
-	tasksBaseURL, metadataBaseURL       string
-	client                              *http.Client
-	clock                               clock.Clock
-	logger                              *slog.Logger
+	queue, targetURL string
+	tasksBaseURL     string
+	metadataBaseURL  string
+	client           *http.Client
+	clock            clock.Clock
+	logger           *slog.Logger
 
 	tokenMu      sync.Mutex
 	accessToken  string
@@ -53,16 +52,13 @@ type Kicker struct {
 
 // New validates dependencies and builds a Cloud Tasks kicker.
 func New(cfg Config) (*Kicker, error) {
-	if cfg.Queue == "" || cfg.TargetURL == "" || cfg.InvokerServiceAccount == "" || cfg.Audience == "" {
-		return nil, errors.New("deliverykick: queue, target URL, invoker and audience are required")
+	if cfg.Queue == "" || cfg.TargetURL == "" {
+		return nil, errors.New("deliverykick: queue and target URL are required")
 	}
 	if cfg.Clock == nil {
 		return nil, errors.New("deliverykick: clock is required")
 	}
 	if err := requireHTTPS("target URL", cfg.TargetURL); err != nil {
-		return nil, err
-	}
-	if err := requireHTTPS("audience", cfg.Audience); err != nil {
 		return nil, err
 	}
 	if cfg.TasksBaseURL == "" {
@@ -78,8 +74,7 @@ func New(cfg Config) (*Kicker, error) {
 		cfg.Logger = slog.Default()
 	}
 	return &Kicker{
-		queue: cfg.Queue, targetURL: cfg.TargetURL, invoker: cfg.InvokerServiceAccount,
-		audience: cfg.Audience, tasksBaseURL: strings.TrimRight(cfg.TasksBaseURL, "/"),
+		queue: cfg.Queue, targetURL: cfg.TargetURL, tasksBaseURL: strings.TrimRight(cfg.TasksBaseURL, "/"),
 		metadataBaseURL: cfg.MetadataBaseURL, client: cfg.HTTPClient, clock: cfg.Clock, logger: cfg.Logger,
 	}, nil
 }
@@ -96,7 +91,6 @@ func (k *Kicker) Kick(ctx context.Context) {
 		HTTPRequest: taskHTTPRequest{
 			HTTPMethod: http.MethodPost,
 			URL:        k.targetURL,
-			OIDCToken:  oidcToken{ServiceAccountEmail: k.invoker, Audience: k.audience},
 		},
 	}})
 	if err != nil {
@@ -177,12 +171,6 @@ type task struct {
 }
 
 type taskHTTPRequest struct {
-	HTTPMethod string    `json:"httpMethod"`
-	URL        string    `json:"url"`
-	OIDCToken  oidcToken `json:"oidcToken"`
-}
-
-type oidcToken struct {
-	ServiceAccountEmail string `json:"serviceAccountEmail"`
-	Audience            string `json:"audience"`
+	HTTPMethod string `json:"httpMethod"`
+	URL        string `json:"url"`
 }

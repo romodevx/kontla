@@ -102,7 +102,7 @@ func (uc *Register) Execute(ctx context.Context, in RegisterInput) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, deliveryKickTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryKickTimeout)
 	defer cancel()
 	uc.deps.Kicker.Kick(ctx)
 	return nil

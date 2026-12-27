@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -77,6 +78,7 @@ func TestRegister_newEmailStartsASignUpAndSendsTheCode(t *testing.T) {
 		e.outbox.queued, "queued in the sign-up's own unit of work, deliverable while the code lives")
 	assert.Equal(t, 1, e.system.calls, "one unit of work")
 	assert.Equal(t, 1, e.kicker.calls, "kick after the unit of work succeeds")
+	assert.False(t, e.kicker.inSystem, "kick runs after the unit of work returns")
 	assert.True(t, e.kicker.hasDeadline)
 	assert.LessOrEqual(t, time.Until(e.kicker.deadline), 2*time.Second)
 }
@@ -227,4 +229,14 @@ func TestRegister_slowKickIsBoundedAndDoesNotChangeSuccess(t *testing.T) {
 
 	require.NoError(t, e.uc.Execute(t.Context(), validRegistration()))
 	assert.Equal(t, 1, e.kicker.calls)
+}
+
+func TestRegister_kickSurvivesClientCancellationAfterCommit(t *testing.T) {
+	e := newRegisterEnv(&fakeSignUps{startOutcome: usecase.CodeUnchanged}, currentDocs)
+	ctx, cancel := context.WithCancel(t.Context())
+	e.system.after = cancel
+
+	require.NoError(t, e.uc.Execute(ctx, validRegistration()))
+	assert.Equal(t, 1, e.kicker.calls)
+	assert.NoError(t, e.kicker.ctxErr)
 }

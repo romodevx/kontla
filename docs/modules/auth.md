@@ -76,18 +76,20 @@ sequenceDiagram
 ### Email delivery and timing
 
 Register and resend enqueue email content in the outbox inside their unit of work. After a
-successful commit, each request creates exactly one Cloud Task that POSTs to the private
-worker's `/jobs/auth_email_delivery` endpoint with a Cloud Tasks OIDC token. The request
+successful commit, each request creates exactly one Cloud Task that POSTs to the configured
+worker's `/jobs/auth_email_delivery` endpoint. The queue enforces the target URL and supplies
+the Cloud Tasks OIDC token. The task request contains only the POST method and target URL. The request
 also creates that task when the successful operation queues no email (verified account,
 cooldown, already-pending code, or rate-limited resend). This keeps the delivery kick work
 independent of whether the address belongs to an account. Failed validation or transaction
 paths create no task. A task creation failure is logged without address, code, token, or task
 body and does not change the API response; the worker's once-per-minute sweep delivers any
-outbox rows the kick missed. The kick has a two-second request-context timeout.
+outbox rows the kick missed. The synchronous kick has a fixed two-second timeout after commit,
+even when the client disconnects.
 
-In dev, all four `AUTH_DELIVERY_TASKS_*` settings may be unset: requests use a no-op kicker
-and the local worker polls the outbox every five seconds. Outside dev, all four settings are
-required; see the [backend environment table](../../backend/README.md#running-the-api).
+In dev, both `AUTH_DELIVERY_TASKS_QUEUE` and `AUTH_DELIVERY_TASKS_URL` may be unset: requests
+use a no-op kicker and the local worker polls the outbox every five seconds. Outside dev, both
+settings are required; see the [backend environment table](../../backend/README.md#running-the-api).
 
 ### Try it locally
 

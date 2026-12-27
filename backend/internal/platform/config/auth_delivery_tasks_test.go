@@ -11,10 +11,8 @@ import (
 
 func TestLoadAuthDeliveryTasks_environmentMatrix(t *testing.T) {
 	all := map[string]string{
-		"AUTH_DELIVERY_TASKS_QUEUE":    "projects/kontla/locations/us-central1/queues/auth",
-		"AUTH_DELIVERY_TASKS_URL":      "https://worker.example/jobs/auth_email_delivery",
-		"AUTH_DELIVERY_TASKS_INVOKER":  "worker-invoker@example.iam.gserviceaccount.com",
-		"AUTH_DELIVERY_TASKS_AUDIENCE": "https://worker.example",
+		"AUTH_DELIVERY_TASKS_QUEUE": "projects/kontla/locations/us-central1/queues/auth",
+		"AUTH_DELIVERY_TASKS_URL":   "https://worker.example/jobs/auth_email_delivery",
 	}
 	tests := []struct {
 		name     string
@@ -26,6 +24,7 @@ func TestLoadAuthDeliveryTasks_environmentMatrix(t *testing.T) {
 		{"none in dev", map[string]string{"APP_ENV": "dev"}, true, ""},
 		{"none in production", map[string]string{"APP_ENV": "production"}, false, "AUTH_DELIVERY_TASKS_QUEUE"},
 		{"partial in dev", withAppEnv(map[string]string{"AUTH_DELIVERY_TASKS_QUEUE": all["AUTH_DELIVERY_TASKS_QUEUE"]}, "dev"), false, "all be set or all be unset"},
+		{"URL only in dev", withAppEnv(map[string]string{"AUTH_DELIVERY_TASKS_URL": all["AUTH_DELIVERY_TASKS_URL"]}, "dev"), false, "all be set or all be unset"},
 		{"partial in staging", withAppEnv(map[string]string{"AUTH_DELIVERY_TASKS_QUEUE": all["AUTH_DELIVERY_TASKS_QUEUE"]}, "staging"), false, "all be set or all be unset"},
 	}
 	for _, tt := range tests {
@@ -47,17 +46,13 @@ func TestLoadAuthDeliveryTasks_environmentMatrix(t *testing.T) {
 
 func TestLoadAuthDeliveryTasks_rejectsMalformedValues(t *testing.T) {
 	base := map[string]string{
-		"APP_ENV":                      "production",
-		"AUTH_DELIVERY_TASKS_QUEUE":    "projects/kontla/locations/us-central1/queues/auth",
-		"AUTH_DELIVERY_TASKS_URL":      "https://worker.example/jobs/auth_email_delivery",
-		"AUTH_DELIVERY_TASKS_INVOKER":  "worker-invoker@example.iam.gserviceaccount.com",
-		"AUTH_DELIVERY_TASKS_AUDIENCE": "https://worker.example",
+		"APP_ENV":                   "production",
+		"AUTH_DELIVERY_TASKS_QUEUE": "projects/kontla/locations/us-central1/queues/auth",
+		"AUTH_DELIVERY_TASKS_URL":   "https://worker.example/jobs/auth_email_delivery",
 	}
 	for key, value := range map[string]string{
-		"AUTH_DELIVERY_TASKS_QUEUE":    "projects/kontla/queues/auth",
-		"AUTH_DELIVERY_TASKS_URL":      "http://worker.example/jobs",
-		"AUTH_DELIVERY_TASKS_INVOKER":  "worker@example.com",
-		"AUTH_DELIVERY_TASKS_AUDIENCE": "https://",
+		"AUTH_DELIVERY_TASKS_QUEUE": "projects/kontla/queues/auth",
+		"AUTH_DELIVERY_TASKS_URL":   "http://worker.example/jobs",
 	} {
 		t.Run(key, func(t *testing.T) {
 			env := cloneEnv(base)
