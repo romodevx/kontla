@@ -16,6 +16,7 @@ import (
 	authhttp "github.com/romodevx/kontla/backend/internal/auth/adapter/http"
 	"github.com/romodevx/kontla/backend/internal/auth/domain"
 	"github.com/romodevx/kontla/backend/internal/auth/infra"
+	"github.com/romodevx/kontla/backend/internal/auth/infra/deliverykick"
 	"github.com/romodevx/kontla/backend/internal/auth/usecase"
 	"github.com/romodevx/kontla/backend/internal/platform/clock"
 	"github.com/romodevx/kontla/backend/internal/platform/config"
@@ -35,11 +36,12 @@ const signUpNoticeInterval = time.Hour
 type authWiring struct {
 	keys config.Auth
 	// outbox seals the queued auth emails; the worker opens them with the same key.
-	outbox config.AuthOutbox
-	pool   *sql.DB         // kt_app, for the shared rate-limit store
-	tx     *pgdb.TxManager // the shared kt_app unit of work (appTx)
-	logger *slog.Logger
-	now    func() time.Time
+	outbox        config.AuthOutbox
+	deliveryTasks config.AuthDeliveryTasks
+	pool          *sql.DB         // kt_app, for the shared rate-limit store
+	tx            *pgdb.TxManager // the shared kt_app unit of work (appTx)
+	logger        *slog.Logger
+	now           func() time.Time
 	// argon2 overrides the password hashing cost (tests); zero means
 	// crypto.DefaultArgon2idParams.
 	argon2 crypto.Argon2idParams
@@ -91,15 +93,26 @@ func newAuthModule(w authWiring) (authModule, error) {
 	if err != nil {
 		return authModule{}, err
 	}
+	var kicker usecase.DeliveryKicker = usecase.NoopKicker{}
+	if !w.deliveryTasks.Noop {
+		kicker, err = deliverykick.New(deliverykick.Config{
+			Queue: w.deliveryTasks.Queue, TargetURL: w.deliveryTasks.URL,
+			InvokerServiceAccount: w.deliveryTasks.Invoker, Audience: w.deliveryTasks.Audience,
+			Clock: clk, Logger: w.logger,
+		})
+		if err != nil {
+			return authModule{}, fmt.Errorf("auth: delivery kicker: %w", err)
+		}
+	}
 
 	register := usecase.NewRegister(usecase.RegisterDeps{
 		System: txm, Clock: clk, Entropy: rand.Reader, Index: keys.index,
 		Codes: keys.codes, Legal: infra.NewLegalDocumentStore(), SignUps: signUps, Outbox: outbox,
-		Notices: ratelimit.NewEvery(signUpNoticeInterval, 1, w.now), Emails: signUpEmails, Logger: w.logger,
+		Notices: ratelimit.NewEvery(signUpNoticeInterval, 1, w.now), Emails: signUpEmails, Kicker: kicker, Logger: w.logger,
 	})
 	resend := usecase.NewResendVerification(usecase.ResendDeps{
 		System: txm, Clock: clk, Entropy: rand.Reader, Index: keys.index, Codes: keys.codes,
-		SignUps: signUps, Outbox: outbox, Emails: signUpEmails, Logger: w.logger,
+		SignUps: signUps, Outbox: outbox, Emails: signUpEmails, Kicker: kicker, Logger: w.logger,
 	})
 	verify := usecase.NewVerifyEmail(usecase.VerifyDeps{
 		Tx: txm, Clock: clk, Entropy: rand.Reader, NewUserID: newUserID, Index: keys.index,

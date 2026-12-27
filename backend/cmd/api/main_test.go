@@ -519,7 +519,11 @@ func TestRun_reportsMalformedDatabaseURL(t *testing.T) {
 func TestRun_refusesToStartWhenTheRuntimeRoleCannotBeVerified(t *testing.T) {
 	env := withReminderKeys(withTaxpayersKeys(withAuthKeys(map[string]string{ //nolint:gosec // G101: fake password of a test fixture; the port is closed.
 		"APP_ENV": "staging", "TRUSTED_PROXY_HOPS": "0",
-		"DATABASE_URL": "postgres://kt_app:s3cr3t-pw@127.0.0.1:1/kontla?sslmode=verify-full&connect_timeout=1",
+		"DATABASE_URL":                 "postgres://kt_app:s3cr3t-pw@127.0.0.1:1/kontla?sslmode=verify-full&connect_timeout=1",
+		"AUTH_DELIVERY_TASKS_QUEUE":    "projects/kontla/locations/us-central1/queues/auth",
+		"AUTH_DELIVERY_TASKS_URL":      "https://worker.example/jobs/auth_email_delivery",
+		"AUTH_DELIVERY_TASKS_INVOKER":  "worker@example.iam.gserviceaccount.com",
+		"AUTH_DELIVERY_TASKS_AUDIENCE": "https://worker.example",
 	})))
 	err := run(context.Background(), func(k string) (string, bool) { v, ok := env[k]; return v, ok }, io.Discard)
 

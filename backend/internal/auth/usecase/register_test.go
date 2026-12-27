@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,13 +20,14 @@ type registerEnv struct {
 	throttle *onceThrottle
 	emails   *fakeLimiter
 	logs     interface{ String() string }
+	kicker   *fakeKicker
 }
 
 func newRegisterEnv(signUps *fakeSignUps, legal fakeLegal) *registerEnv {
 	logger, logs := capturedLogs()
 	e := &registerEnv{
 		system: &fakeSystem{}, signUps: signUps, outbox: &fakeOutbox{},
-		index: &sha256Index{}, throttle: &onceThrottle{}, emails: &fakeLimiter{limit: 100}, logs: logs,
+		index: &sha256Index{}, throttle: &onceThrottle{}, emails: &fakeLimiter{limit: 100}, logs: logs, kicker: &fakeKicker{},
 	}
 	e.uc = usecase.NewRegister(usecase.RegisterDeps{
 		System:  e.system,
@@ -38,6 +40,7 @@ func newRegisterEnv(signUps *fakeSignUps, legal fakeLegal) *registerEnv {
 		Outbox:  e.outbox,
 		Notices: e.throttle,
 		Emails:  e.emails,
+		Kicker:  e.kicker,
 		Logger:  logger,
 	})
 	return e
@@ -73,6 +76,9 @@ func TestRegister_newEmailStartsASignUpAndSendsTheCode(t *testing.T) {
 	assert.Equal(t, []queued{{kind: "code", to: normalEmail, code: "000000", expiresAt: now.Add(usecase.CodeTTL), inUnit: true}},
 		e.outbox.queued, "queued in the sign-up's own unit of work, deliverable while the code lives")
 	assert.Equal(t, 1, e.system.calls, "one unit of work")
+	assert.Equal(t, 1, e.kicker.calls, "kick after the unit of work succeeds")
+	assert.True(t, e.kicker.hasDeadline)
+	assert.LessOrEqual(t, time.Until(e.kicker.deadline), 2*time.Second)
 }
 
 // D7: a live pending sign-up turns register into a resend; the store decides
@@ -94,6 +100,7 @@ func TestRegister_livePendingSignUpBehavesLikeAResend(t *testing.T) {
 			require.NoError(t, e.uc.Execute(t.Context(), validRegistration()))
 
 			assert.Len(t, e.outbox.queued, tt.wantSent)
+			assert.Equal(t, 1, e.kicker.calls, "silent and email paths both kick")
 		})
 	}
 }
@@ -111,6 +118,7 @@ func TestRegister_verifiedEmailNotifiesTheOwnerOnce(t *testing.T) {
 	assert.Equal(t, []queued{{kind: "notice", to: normalEmail, expiresAt: now.Add(usecase.CodeTTL), inUnit: true}},
 		e.outbox.queued, "one notice per window")
 	assert.True(t, e.throttle.seen[hexOf(emailHashOf(normalEmail))], "throttled per email hash, never per email")
+	assert.Equal(t, 2, e.kicker.calls, "even the throttled silent success kicks")
 }
 
 func TestRegister_rejectsInvalidInputBeforeTheDatabase(t *testing.T) {
@@ -157,6 +165,7 @@ func TestRegister_enqueueFailureRollsBack(t *testing.T) {
 	e.outbox.err = errDB
 
 	require.ErrorIs(t, e.uc.Execute(t.Context(), validRegistration()), errDB)
+	assert.Zero(t, e.kicker.calls, "failed unit of work must not kick")
 }
 
 // Enumeration by timing (MODULE-auth §4): the request never talks to an email
@@ -195,10 +204,27 @@ func TestRegister_databaseErrorsPropagate(t *testing.T) {
 
 	require.ErrorIs(t, err, errDB)
 	assert.Empty(t, e.outbox.queued)
+	assert.Zero(t, e.kicker.calls)
 }
 
 func TestRegister_legalCatalogErrorsPropagate(t *testing.T) {
 	e := newRegisterEnv(&fakeSignUps{}, fakeLegal{err: errDB})
 
 	require.ErrorIs(t, e.uc.Execute(t.Context(), validRegistration()), errDB)
+	assert.Zero(t, e.kicker.calls)
+}
+
+func TestRegister_kickerDoesNotChangeSuccess(t *testing.T) {
+	e := newRegisterEnv(&fakeSignUps{startOutcome: usecase.CodeUnchanged}, currentDocs)
+
+	require.NoError(t, e.uc.Execute(t.Context(), validRegistration()))
+	assert.Equal(t, 1, e.kicker.calls)
+}
+
+func TestRegister_slowKickIsBoundedAndDoesNotChangeSuccess(t *testing.T) {
+	e := newRegisterEnv(&fakeSignUps{startOutcome: usecase.CodeUnchanged}, currentDocs)
+	e.kicker.waitForCancel = true
+
+	require.NoError(t, e.uc.Execute(t.Context(), validRegistration()))
+	assert.Equal(t, 1, e.kicker.calls)
 }

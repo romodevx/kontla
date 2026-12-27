@@ -94,6 +94,9 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if cfg.AuthDeliveryTasks, err = config.LoadAuthDeliveryTasks(lookup); err != nil {
+		return err
+	}
 	logger := logging.New(logOut, cfg.LogLevel)
 	// The runtime pool (kt_app). Opening does not connect: once started, an
 	// unreachable database makes every flagged module OFF (fail closed) and
@@ -140,7 +143,7 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 	if err != nil {
 		return err
 	}
-	auth, err := newAuthModule(authWiring{keys: authKeys, outbox: outboxKeys, pool: pool, tx: appTx, purger: purger, logger: logger, now: time.Now})
+	auth, err := newAuthModule(authWiring{keys: authKeys, outbox: outboxKeys, deliveryTasks: cfg.AuthDeliveryTasks, pool: pool, tx: appTx, purger: purger, logger: logger, now: time.Now})
 	if err != nil {
 		return err
 	}

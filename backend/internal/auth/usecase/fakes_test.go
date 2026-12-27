@@ -245,6 +245,21 @@ type fakeLimiter struct {
 	resets []string
 }
 
+type fakeKicker struct {
+	calls         int
+	deadline      time.Time
+	hasDeadline   bool
+	waitForCancel bool
+}
+
+func (f *fakeKicker) Kick(ctx context.Context) {
+	f.calls++
+	f.deadline, f.hasDeadline = ctx.Deadline()
+	if f.waitForCancel {
+		<-ctx.Done()
+	}
+}
+
 func (f *fakeLimiter) Take(_ context.Context, key string) (bool, time.Duration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
