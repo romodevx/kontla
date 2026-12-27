@@ -48,9 +48,9 @@ variable "registry_promoter_role_id" {
 }
 
 variable "db_tier" {
-  description = "Cloud SQL tier for production (dedicated core: covered by the Cloud SQL SLA)."
+  description = "Cloud SQL tier for launch; raise from db-f1-micro when measured load requires it."
   type        = string
-  default     = "db-custom-1-3840"
+  default     = "db-f1-micro"
 }
 
 variable "db_availability_type" {
@@ -78,9 +78,9 @@ variable "create_workloads" {
 }
 
 variable "api_min_instances" {
-  description = "Warm API instances; 1 removes cold starts from the latency budget at a fixed idle cost."
+  description = "Warm API instances; 0 minimizes launch cost, raise to 1 when cold-start latency requires it."
   type        = number
-  default     = 1
+  default     = 0
 }
 
 variable "api_max_instances" {

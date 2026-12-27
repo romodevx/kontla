@@ -180,10 +180,16 @@ variable "api_max_instances" {
   default     = 4
 }
 
-variable "worker_instances" {
-  description = "Worker pool instances. 1 is enough (jobs run under a leader lock); 0 pauses every job."
+variable "worker_max_instances" {
+  description = "Upper bound of on-demand worker instances; raise when background throughput needs it."
   type        = number
-  default     = 1
+  default     = 2
+}
+
+variable "jobs_location" {
+  description = "Region for Cloud Tasks and Scheduler, which are not offered in northamerica-south1."
+  type        = string
+  default     = "us-south1"
 }
 
 variable "worker_cpu" {

@@ -22,6 +22,16 @@ run "prod_deployer_only_promotes" {
   command = plan
 
   assert {
+    condition     = var.db_tier == "db-f1-micro"
+    error_message = "Production starts on the low-cost db-f1-micro tier and can be raised later."
+  }
+
+  assert {
+    condition     = var.api_min_instances == 0
+    error_message = "Production API scales to zero at launch."
+  }
+
+  assert {
     condition     = google_artifact_registry_repository_iam_member.prod_deployer_promotes.role == "projects/test-staging/roles/ccImagePromoter"
     error_message = "The prod deployer gets the custom promoter role of the registry project, never writer."
   }

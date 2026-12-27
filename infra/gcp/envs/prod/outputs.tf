@@ -6,7 +6,7 @@ output "github_variables" {
     GCP_WIF_PROVIDER = module.ci.workload_identity_provider
     GCP_DEPLOYER_SA  = module.ci.deployer_service_account
     API_SERVICE      = module.app.api_service_name
-    WORKER_POOL      = module.app.worker_pool_name
+    WORKER_SERVICE   = module.app.worker_service_name
     MIGRATE_JOB      = module.app.migrate_job_name
   }
 }

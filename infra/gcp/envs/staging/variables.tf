@@ -54,12 +54,6 @@ variable "create_workloads" {
   default     = false
 }
 
-variable "worker_instances" {
-  description = "Worker pool instances (0 pauses the jobs and their cost)."
-  type        = number
-  default     = 1
-}
-
 variable "fcm_project_id" {
   description = "Firebase project for push reminders; empty disables push."
   type        = string

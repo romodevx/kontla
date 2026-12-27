@@ -46,21 +46,21 @@ module "database" {
 }
 
 module "app" {
-  source              = "../../modules/app"
-  project_id          = var.project_id
-  region              = var.region
-  name_prefix         = local.name_prefix
-  app_env             = local.env
-  create_workloads    = var.create_workloads
-  deletion_protection = false
-  network_name        = module.network.network_name
-  subnet_name         = module.network.run_subnet_name
-  api_min_instances   = 0
-  api_max_instances   = 2
-  worker_instances    = var.worker_instances
-  fcm_project_id      = var.fcm_project_id
-  db_server_ca_cert   = module.database.server_ca_cert
-  labels              = local.labels
+  source               = "../../modules/app"
+  project_id           = var.project_id
+  region               = var.region
+  name_prefix          = local.name_prefix
+  app_env              = local.env
+  create_workloads     = var.create_workloads
+  deletion_protection  = false
+  network_name         = module.network.network_name
+  subnet_name          = module.network.run_subnet_name
+  api_min_instances    = 0
+  api_max_instances    = 2
+  worker_max_instances = 2
+  fcm_project_id       = var.fcm_project_id
+  db_server_ca_cert    = module.database.server_ca_cert
+  labels               = local.labels
 
   ai_enabled                  = var.ai_enabled
   ai_settings                 = var.ai_settings
