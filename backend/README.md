@@ -59,9 +59,15 @@ in-flight requests for up to 8 s.
 ### Running the worker
 
 `go run ./cmd/worker` runs the background jobs (`internal/platform/worker`, ADR-0001 O8). It
-reads `APP_ENV`, `LOG_LEVEL` and the `DATABASE_URL` secret, logged in as **`kt_worker`**, and
+reads `APP_ENV`, `LOG_LEVEL`, `WORKER_MODE` (`poll` by default) and the `DATABASE_URL` secret, logged in as **`kt_worker`**, and
 applies the same startup role check as the API (outside dev it refuses to start as an owner,
 SUPERUSER or BYPASSRLS role, or when the role cannot be verified).
+
+- **HTTP mode**: set `WORKER_MODE=http` to serve `GET /healthz` and `POST /jobs/{name}` on
+  `PORT` (default 8080). Cloud Run IAM authenticates callers. Each request runs one registered
+  job under its normal timeout and a per-job PostgreSQL advisory lock; a busy job returns
+  `skipped`, and failures return 500 for retry. SIGTERM cancels active job contexts and drains
+  the server.
 
 - **Push (reminders, M9-07)**: `FCM_PROJECT_ID` (plain variable) turns the FCM sender on;
   unset, the worker logs `push disabled` and the reminder job sends nothing and claims nothing

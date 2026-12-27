@@ -40,6 +40,36 @@ type fakeElector struct {
 	onTry     func(ctx context.Context) // runs inside TryLead, outside mu
 }
 
+type runnerFakeLocker struct {
+	mu          sync.Mutex
+	locked      bool
+	err         error
+	names       []string
+	unlockCalls int
+	attempts    chan string
+	unlock      chan struct{}
+}
+
+func (l *runnerFakeLocker) TryLock(_ context.Context, name string) (func(), bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.names = append(l.names, name)
+	if l.attempts != nil {
+		l.attempts <- name
+	}
+	if l.err != nil || !l.locked {
+		return nil, l.locked, l.err
+	}
+	return func() {
+		l.mu.Lock()
+		l.unlockCalls++
+		l.mu.Unlock()
+		if l.unlock != nil {
+			l.unlock <- struct{}{}
+		}
+	}, true, nil
+}
+
 func (f *fakeElector) set(lead bool, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -118,6 +148,49 @@ func start(t *testing.T, elector *fakeElector, jobs ...*probeJob) *harness {
 		worker.WithClock(clock.NewFixed(time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC))),
 		worker.WithLogger(logging.New(h.logs, slog.LevelDebug)),
 	)
+	require.NoError(t, err)
+	h.runner = runner
+	ctx, cancel := context.WithCancel(t.Context())
+	h.cancel = cancel
+	go func() { h.done <- runner.Run(ctx) }()
+	t.Cleanup(func() { assert.NoError(t, h.stop(t)) })
+	return h
+}
+
+func TestRunner_usesPerJobLockerAndSkipsHeldLocks(t *testing.T) {
+	job := newProbeJob(nil)
+	locker := &runnerFakeLocker{locked: false, attempts: make(chan string, 2), unlock: make(chan struct{}, 1)}
+	h := startWithOptions(t, &fakeElector{lead: true}, []worker.Job{job}, worker.WithJobLocker(locker))
+	h.beat(t)
+	h.ticks.Tick(t, jobInterval)
+	assert.Equal(t, "probe", <-locker.attempts)
+	assert.Empty(t, job.runs, "a held per-job lock skips the tick")
+
+	locker.mu.Lock()
+	locker.locked = true
+	locker.mu.Unlock()
+	h.ticks.Tick(t, jobInterval)
+	assert.Equal(t, "probe", <-locker.attempts)
+	<-job.runs
+	<-locker.unlock
+	assert.Equal(t, []string{"probe", "probe"}, locker.names)
+	assert.Equal(t, 1, locker.unlockCalls)
+}
+
+func startWithOptions(t *testing.T, elector *fakeElector, jobs []worker.Job, opts ...worker.Option) *harness {
+	t.Helper()
+	var reg worker.Registry
+	for _, job := range jobs {
+		require.NoError(t, reg.Register(job, jobTimeout))
+	}
+	h := &harness{ticks: workertest.NewTicks(), elector: elector, logs: &syncBuffer{}, done: make(chan error, 1)}
+	base := []worker.Option{
+		worker.WithHeartbeat(heartbeat),
+		worker.WithTicker(h.ticks.NewTicker),
+		worker.WithClock(clock.NewFixed(time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC))),
+		worker.WithLogger(logging.New(h.logs, slog.LevelDebug)),
+	}
+	runner, err := worker.NewRunner(&reg, elector, append(base, opts...)...)
 	require.NoError(t, err)
 	h.runner = runner
 	ctx, cancel := context.WithCancel(t.Context())
