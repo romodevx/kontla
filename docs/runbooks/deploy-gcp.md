@@ -227,6 +227,47 @@ secrets the workloads reference): with AI off the workloads start without it; wh
 creates the API service, worker service, authenticated Cloud Tasks queue, scheduled jobs and migrate job with Google's placeholder `hello` image;
 CD replaces it on the first deploy and Terraform ignores the image afterwards.
 
+### Worker triggers and alerts
+
+The `auth-delivery` queue has a queue-level HTTP target pinned to the worker's HTTPS host
+and `/jobs/auth_email_delivery` path. `ALWAYS` enforcement ignores the URL and OIDC token
+provided by a task creator. Cloud Tasks attaches the `jobs-invoker` OIDC identity with the
+worker service URI as its audience. The API gets only `AUTH_DELIVERY_TASKS_QUEUE` and
+`AUTH_DELIVERY_TASKS_URL`; it has `roles/cloudtasks.enqueuer` on this queue and no
+`roles/iam.serviceAccountUser` on the invoker. Keep the queue to one dispatch per second,
+one concurrent dispatch, and three attempts (1–30 second backoff).
+
+During the staging smoke test, create an auth delivery task through the API and confirm the
+worker receives it on `/jobs/auth_email_delivery`. Also verify that the API can create the
+task without `actAs` on the invoker. If Cloud Tasks rejects task creation because queue-level
+tokens still require `actAs`, restore `roles/iam.serviceAccountUser` for the API **on the
+jobs-invoker service account only**; do not grant it project-wide. Keep the Terraform comment
+and this note aligned with the observed behavior.
+
+The worker uses `INGRESS_TRAFFIC_INTERNAL_ONLY`; Cloud Tasks and Cloud Scheduler in the same
+project are expected to reach it. In staging, check that both trigger types succeed and that
+an unauthenticated public request is denied. If either Google service cannot reach the worker
+through internal ingress, change the worker to `INGRESS_TRAFFIC_ALL` while retaining the
+single `roles/run.invoker` binding to the jobs-invoker identity, and record the observed
+exception in the worker ADR before applying it.
+
+Terraform creates these alerts using the configured `alert_notification_channels`:
+
+- One Cloud Scheduler `ERROR` log alert per job.
+- Freshness: `subscriptions_reconcile` after 30 minutes (worker run log), `records_purge`
+  after 3 hours, and `revenuecat_events_purge` after 2 days (successful Scheduler logs).
+- Cloud Tasks queue depth above 10 for ten minutes and any failed dispatch attempt.
+- Admin Activity for scheduler job pause/delete/update, auth queue pause/purge, and IAM
+  changes on the worker service or jobs-invoker service account.
+
+On a freshness or failed-attempt alert, inspect the matching Scheduler and worker logs. To
+retry a scheduler job after correcting the cause, run
+`gcloud scheduler jobs run <prefix>-<job> --location us-south1 --project <project-id>`.
+For queue depth or dispatch failures, inspect `gcloud tasks queues describe auth-delivery
+--location us-south1 --project <project-id>` and worker IAM/ingress before resuming service.
+Treat an unexpected admin-activity alert as a security event and verify the actor in Cloud
+Audit Logs.
+
 ## 4. Secret values
 
 One secret per secret env var the binaries read

@@ -29,10 +29,8 @@ locals {
     REQUEST_TIMEOUT    = var.request_timeout
     GOMEMLIMIT         = var.api_gomemlimit
     }, local.ai_env, local.subscriptions_env, var.create_workloads ? {
-    AUTH_DELIVERY_TASKS_QUEUE    = "projects/${var.project_id}/locations/${var.jobs_location}/queues/${google_cloud_tasks_queue.auth_delivery[0].name}"
-    AUTH_DELIVERY_TASKS_URL      = "${google_cloud_run_v2_service.worker[0].uri}/jobs/auth_email_delivery"
-    AUTH_DELIVERY_TASKS_INVOKER  = google_service_account.jobs_invoker[0].email
-    AUTH_DELIVERY_TASKS_AUDIENCE = google_cloud_run_v2_service.worker[0].uri
+    AUTH_DELIVERY_TASKS_QUEUE = "projects/${var.project_id}/locations/${var.jobs_location}/queues/${google_cloud_tasks_queue.auth_delivery[0].name}"
+    AUTH_DELIVERY_TASKS_URL   = "${google_cloud_run_v2_service.worker[0].uri}/jobs/auth_email_delivery"
   } : {})
 
   # module_aiassist settings (backend/internal/platform/config/ai.go). Only on the API and
@@ -226,13 +224,13 @@ resource "google_cloud_run_v2_service" "worker" {
   project             = var.project_id
   name                = "${var.name_prefix}-worker"
   location            = var.region
-  ingress             = "INGRESS_TRAFFIC_ALL"
+  ingress             = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   deletion_protection = var.deletion_protection
   labels              = var.labels
 
   template {
     service_account                  = google_service_account.runtime["worker"].email
-    timeout                          = "900s"
+    timeout                          = "690s"
     max_instance_request_concurrency = 4
 
     scaling {
@@ -362,14 +360,29 @@ resource "google_cloud_tasks_queue" "auth_delivery" {
   location = var.jobs_location
 
   rate_limits {
-    max_dispatches_per_second = 5
-    max_concurrent_dispatches = 2
+    max_dispatches_per_second = 1
+    max_concurrent_dispatches = 1
   }
   retry_config {
-    max_attempts       = 5
+    max_attempts       = 3
     min_backoff        = "1s"
-    max_backoff        = "60s"
+    max_backoff        = "30s"
     max_retry_duration = "600s"
+  }
+  http_target {
+    http_method = "POST"
+    uri_override {
+      host                      = element(split("/", trimprefix(google_cloud_run_v2_service.worker[0].uri, "https://")), 0)
+      scheme                    = "HTTPS"
+      uri_override_enforce_mode = "ALWAYS"
+      path_override {
+        path = "/jobs/auth_email_delivery"
+      }
+    }
+    oidc_token {
+      service_account_email = google_service_account.jobs_invoker[0].email
+      audience              = google_cloud_run_v2_service.worker[0].uri
+    }
   }
 }
 
@@ -382,22 +395,19 @@ resource "google_cloud_tasks_queue_iam_member" "api_enqueuer" {
   member   = "serviceAccount:${google_service_account.runtime["api"].email}"
 }
 
-resource "google_service_account_iam_member" "api_jobs_invoker_user" {
-  count              = var.create_workloads ? 1 : 0
-  service_account_id = google_service_account.jobs_invoker[0].name
-  role               = "roles/iam.serviceAccountUser"
-  member             = "serviceAccount:${google_service_account.runtime["api"].email}"
-}
+# If staging shows Cloud Tasks still requires actAs to create tasks with queue-level
+# tokens, restore serviceAccountUser scoped to this invoker SA and confirm in the runbook.
 
 locals {
   scheduled_jobs = var.create_workloads ? merge({
-    auth_email_delivery     = { schedule = "* * * * *", timeout = "900s" }
-    reminders               = { schedule = "*/5 * * * *", timeout = "900s" }
-    key_reseal              = { schedule = "*/15 * * * *", timeout = "900s" }
-    records_purge           = { schedule = "0 * * * *", timeout = "900s" }
-    revenuecat_events_purge = { schedule = "30 3 * * *", timeout = "900s" }
+    # Timeouts mirror the registered Go jobs; attempt deadlines add a 30s margin.
+    auth_email_delivery     = { schedule = "* * * * *", timeout = "5s", attempt_deadline = "60s" }       # auth/usecase.DeliveryRunTimeout
+    reminders               = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" }  # worker remindersTimeout
+    key_reseal              = { schedule = "*/15 * * * *", timeout = "600s", attempt_deadline = "630s" } # keyrotation.RunTimeout
+    records_purge           = { schedule = "0 * * * *", timeout = "600s", attempt_deadline = "630s" }    # worker recordsPurgeTimeout
+    revenuecat_events_purge = { schedule = "30 3 * * *", timeout = "600s", attempt_deadline = "630s" }   # worker subscriptionsPurgeTimeout
     }, var.subscriptions_enabled ? {
-    subscriptions_reconcile = { schedule = "*/5 * * * *", timeout = "900s" }
+    subscriptions_reconcile = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" } # worker subscriptionsReconcileTimeout
   } : {}) : {}
 }
 
@@ -408,7 +418,7 @@ resource "google_cloud_scheduler_job" "jobs" {
   name             = "${var.name_prefix}-${each.key}"
   schedule         = each.value.schedule
   time_zone        = "America/Mexico_City"
-  attempt_deadline = each.value.timeout
+  attempt_deadline = each.value.attempt_deadline
 
   retry_config {
     retry_count = 1

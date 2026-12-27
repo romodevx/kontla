@@ -1,6 +1,22 @@
 # Plan-only contract for the on-demand HTTP worker and its authenticated triggers.
 mock_provider "google" {}
 
+override_resource {
+  target          = google_cloud_run_v2_service.worker[0]
+  override_during = plan
+  values = {
+    uri = "https://kt-test-worker-abc.a.run.app"
+  }
+}
+
+override_resource {
+  target          = google_service_account.jobs_invoker[0]
+  override_during = plan
+  values = {
+    email = "kt-test-jobs-invoker@test-project.iam.gserviceaccount.com"
+  }
+}
+
 variables {
   project_id        = "test-project"
   region            = "northamerica-south1"
@@ -17,7 +33,7 @@ run "worker_jobs_and_api_wiring" {
   command = plan
 
   assert {
-    condition     = google_cloud_run_v2_service.worker[0].ingress == "INGRESS_TRAFFIC_ALL" && google_cloud_run_v2_service.worker[0].template[0].containers[0].ports[0].container_port == 8080 && google_cloud_run_v2_service.worker[0].template[0].timeout == "900s" && google_cloud_run_v2_service.worker[0].template[0].max_instance_request_concurrency == 4 && google_cloud_run_v2_service.worker[0].template[0].containers[0].resources[0].cpu_idle
+    condition     = google_cloud_run_v2_service.worker[0].ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY" && google_cloud_run_v2_service.worker[0].template[0].containers[0].ports[0].container_port == 8080 && google_cloud_run_v2_service.worker[0].template[0].timeout == "690s" && google_cloud_run_v2_service.worker[0].template[0].max_instance_request_concurrency == 4 && google_cloud_run_v2_service.worker[0].template[0].containers[0].resources[0].cpu_idle
     error_message = "The worker is an HTTP Cloud Run service."
   }
   assert {
@@ -33,7 +49,7 @@ run "worker_jobs_and_api_wiring" {
     error_message = "Only the jobs invoker service account receives worker invoker."
   }
   assert {
-    condition     = google_cloud_tasks_queue.auth_delivery[0].location == "us-south1" && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_dispatches_per_second == 5 && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_concurrent_dispatches == 2 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_attempts == 5 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].min_backoff == "1s" && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_backoff == "60s" && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_retry_duration == "600s"
+    condition     = google_cloud_tasks_queue.auth_delivery[0].location == "us-south1" && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_dispatches_per_second == 1 && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_concurrent_dispatches == 1 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_attempts == 3 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].min_backoff == "1s" && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_backoff == "30s" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].uri_override_enforce_mode == "ALWAYS" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].host == "kt-test-worker-abc.a.run.app" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].path_override[0].path == "/jobs/auth_email_delivery" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].scheme == "HTTPS" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].http_method == "POST" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].oidc_token[0].service_account_email == "kt-test-jobs-invoker@test-project.iam.gserviceaccount.com" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].oidc_token[0].audience == "https://kt-test-worker-abc.a.run.app"
     error_message = "Auth delivery queue has the required region and dispatch/retry limits."
   }
   assert {
@@ -45,12 +61,28 @@ run "worker_jobs_and_api_wiring" {
     error_message = "Scheduler jobs use the requested cron schedules and Mexico City time zone."
   }
   assert {
-    condition     = toset([for e in google_cloud_run_v2_service.api[0].template[0].containers[0].env : e.name if contains(["AUTH_DELIVERY_TASKS_QUEUE", "AUTH_DELIVERY_TASKS_URL", "AUTH_DELIVERY_TASKS_INVOKER", "AUTH_DELIVERY_TASKS_AUDIENCE"], e.name)]) == toset(["AUTH_DELIVERY_TASKS_QUEUE", "AUTH_DELIVERY_TASKS_URL", "AUTH_DELIVERY_TASKS_INVOKER", "AUTH_DELIVERY_TASKS_AUDIENCE"])
-    error_message = "API receives every Cloud Tasks delivery setting."
+    condition     = toset([for e in google_cloud_run_v2_service.api[0].template[0].containers[0].env : e.name if contains(["AUTH_DELIVERY_TASKS_QUEUE", "AUTH_DELIVERY_TASKS_URL", "AUTH_DELIVERY_TASKS_INVOKER", "AUTH_DELIVERY_TASKS_AUDIENCE"], e.name)]) == toset(["AUTH_DELIVERY_TASKS_QUEUE", "AUTH_DELIVERY_TASKS_URL"])
+    error_message = "API receives queue and task URL only; queue-level auth is Terraform-owned."
   }
   assert {
-    condition     = google_cloud_tasks_queue_iam_member.api_enqueuer[0].role == "roles/cloudtasks.enqueuer" && google_service_account_iam_member.api_jobs_invoker_user[0].role == "roles/iam.serviceAccountUser" && google_cloud_tasks_queue_iam_member.api_enqueuer[0].location == "us-south1"
-    error_message = "API can enqueue and attach only the jobs invoker identity."
+    condition     = google_cloud_tasks_queue_iam_member.api_enqueuer[0].role == "roles/cloudtasks.enqueuer" && google_cloud_tasks_queue_iam_member.api_enqueuer[0].location == "us-south1"
+    error_message = "API has only the queue-scoped Cloud Tasks enqueuer role."
+  }
+  assert {
+    condition     = google_cloud_scheduler_job.jobs["records_purge"].attempt_deadline == "630s" && google_cloud_scheduler_job.jobs["key_reseal"].attempt_deadline == "630s" && google_cloud_scheduler_job.jobs["reminders"].attempt_deadline == "270s" && google_cloud_scheduler_job.jobs["auth_email_delivery"].attempt_deadline == "60s"
+    error_message = "Scheduler deadlines include the per-job timeout plus margin, with a 60 second auth delivery allowance."
+  }
+  assert {
+    condition     = length(google_monitoring_alert_policy.scheduler_failed_attempt) == length(google_cloud_scheduler_job.jobs)
+    error_message = "Every scheduler job has a failed-attempt alert."
+  }
+  assert {
+    condition     = contains(keys(google_monitoring_alert_policy.scheduler_freshness), "records_purge") && contains(keys(google_monitoring_alert_policy.scheduler_freshness), "revenuecat_events_purge")
+    error_message = "Promised purge jobs have freshness alerts."
+  }
+  assert {
+    condition     = length(google_monitoring_alert_policy.auth_delivery_queue) == 2 && google_monitoring_alert_policy.worker_admin_activity.display_name != ""
+    error_message = "Queue depth, dispatch failures, and worker admin activity are alerted."
   }
 }
 
@@ -67,5 +99,9 @@ run "subscriptions_scheduler_is_enabled_with_the_module" {
   assert {
     condition     = contains(keys(google_cloud_scheduler_job.jobs), "subscriptions_reconcile")
     error_message = "Subscriptions reconciliation is scheduled only when subscriptions are enabled."
+  }
+  assert {
+    condition     = contains(keys(google_monitoring_alert_policy.scheduler_freshness), "subscriptions_reconcile")
+    error_message = "Subscriptions reconciliation has a freshness alert when enabled."
   }
 }
