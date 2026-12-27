@@ -14,6 +14,14 @@ import (
 const (
 	healthPath = "/healthz"
 	jobsPrefix = "/jobs/"
+
+	outcomeRan     = "ran"
+	outcomeFailed  = "failed"
+	outcomeSkipped = "skipped"
+
+	triggerTask      = "task"
+	triggerScheduler = "scheduler"
+	triggerUnknown   = "unknown"
 )
 
 // Locker takes a per-job lock and returns an unlock function for the same
@@ -34,6 +42,14 @@ type oneShotResponse struct {
 	Status string `json:"status"`
 }
 
+type outcomeLog struct {
+	jobName    string
+	duration   time.Duration
+	err        error
+	contextErr error
+	trigger    string
+}
+
 // NewOneShotHandler creates the HTTP handler for a frozen job registry.
 func NewOneShotHandler(registry *Registry, locker Locker, logger *slog.Logger) (*OneShotHandler, error) {
 	if registry == nil || locker == nil {
@@ -48,23 +64,19 @@ func NewOneShotHandler(registry *Registry, locker Locker, logger *slog.Logger) (
 func (h *OneShotHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == healthPath {
 		if r.Method != http.MethodGet {
-			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			methodNotAllowed(w)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if !strings.HasPrefix(r.URL.Path, jobsPrefix) {
-		http.NotFound(w, r)
-		return
-	}
-	name := strings.TrimPrefix(r.URL.Path, jobsPrefix)
-	if name == "" || strings.Contains(name, "/") {
+	name, ok := parseJobName(r.URL.Path)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	if r.Method != http.MethodPost {
-		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		methodNotAllowed(w)
 		return
 	}
 	job, timeout, ok := h.registry.Lookup(name)
@@ -80,23 +92,35 @@ func (h *OneShotHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.run(w, r, job, timeout)
 }
 
+func parseJobName(path string) (string, bool) {
+	if !strings.HasPrefix(path, jobsPrefix) {
+		return "", false
+	}
+	name := strings.TrimPrefix(path, jobsPrefix)
+	return name, name != "" && !strings.Contains(name, "/")
+}
+
+func methodNotAllowed(w http.ResponseWriter) {
+	http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+}
+
 func (h *OneShotHandler) run(w http.ResponseWriter, r *http.Request, job Job, timeout time.Duration) {
 	started := time.Now()
 	trigger := requestTrigger(r)
 	unlock, locked, err := h.locker.TryLock(r.Context(), job.Name())
 	if err != nil {
-		h.logOutcome(r.Context(), job.Name(), time.Since(started), err, nil, trigger)
-		h.writeResponse(w, http.StatusInternalServerError, job.Name(), "failed")
+		h.logOutcome(r.Context(), outcomeLog{jobName: job.Name(), duration: time.Since(started), err: err, trigger: trigger})
+		h.writeResponse(w, http.StatusInternalServerError, job.Name(), outcomeFailed)
 		return
 	}
 	if !locked {
 		h.logger.InfoContext(r.Context(), "job skipped: lock held",
 			slog.String("job", job.Name()),
-			slog.String("outcome", "skipped"),
+			slog.String("outcome", outcomeSkipped),
 			slog.Int64("duration_ms", time.Since(started).Milliseconds()),
 			slog.String("trigger", trigger),
 		)
-		h.writeResponse(w, http.StatusOK, job.Name(), "skipped")
+		h.writeResponse(w, http.StatusOK, job.Name(), outcomeSkipped)
 		return
 	}
 	if unlock != nil {
@@ -106,47 +130,47 @@ func (h *OneShotHandler) run(w http.ResponseWriter, r *http.Request, job Job, ti
 	defer cancel()
 	err = runRecovering(runCtx, job)
 	took := time.Since(started)
-	h.logOutcome(r.Context(), job.Name(), took, err, runCtx.Err(), trigger)
+	h.logOutcome(r.Context(), outcomeLog{jobName: job.Name(), duration: took, err: err, contextErr: runCtx.Err(), trigger: trigger})
 	if err != nil {
-		h.writeResponse(w, http.StatusInternalServerError, job.Name(), "failed")
+		h.writeResponse(w, http.StatusInternalServerError, job.Name(), outcomeFailed)
 		return
 	}
-	h.writeResponse(w, http.StatusOK, job.Name(), "ran")
+	h.writeResponse(w, http.StatusOK, job.Name(), outcomeRan)
 }
 
-func (h *OneShotHandler) logOutcome(ctx context.Context, name string, took time.Duration, err, ctxErr error, trigger string) {
-	outcome := "ran"
-	if err != nil {
-		outcome = "failed"
+func (h *OneShotHandler) logOutcome(ctx context.Context, details outcomeLog) {
+	outcome := outcomeRan
+	if details.err != nil {
+		outcome = outcomeFailed
 	}
 	attrs := []any{
-		slog.String("job", name),
+		slog.String("job", details.jobName),
 		slog.String("outcome", outcome),
-		slog.Int64("duration_ms", took.Milliseconds()),
-		slog.String("trigger", trigger),
+		slog.Int64("duration_ms", details.duration.Milliseconds()),
+		slog.String("trigger", details.trigger),
 	}
 	switch {
-	case err == nil:
+	case details.err == nil:
 		h.logger.InfoContext(ctx, "job finished", attrs...)
-	case errors.Is(err, ErrJobPanicked):
-		h.logger.ErrorContext(ctx, "job panicked", append(attrs, slog.Any("error", err))...)
-	case causedBy(err, ctxErr, context.DeadlineExceeded):
-		h.logger.WarnContext(ctx, "job timed out", append(attrs, slog.Any("error", err))...)
-	case causedBy(err, ctxErr, context.Canceled):
-		h.logger.InfoContext(ctx, "job cancelled", append(attrs, slog.Any("error", err))...)
+	case errors.Is(details.err, ErrJobPanicked):
+		h.logger.ErrorContext(ctx, "job panicked", append(attrs, slog.Any("error", details.err))...)
+	case causedBy(details.err, details.contextErr, context.DeadlineExceeded):
+		h.logger.WarnContext(ctx, "job timed out", append(attrs, slog.Any("error", details.err))...)
+	case causedBy(details.err, details.contextErr, context.Canceled):
+		h.logger.InfoContext(ctx, "job cancelled", append(attrs, slog.Any("error", details.err))...)
 	default:
-		h.logger.ErrorContext(ctx, "job failed", append(attrs, slog.Any("error", err))...)
+		h.logger.ErrorContext(ctx, "job failed", append(attrs, slog.Any("error", details.err))...)
 	}
 }
 
 func requestTrigger(r *http.Request) string {
 	if r.Header.Get("X-CloudTasks-QueueName") != "" || r.Header.Get("X-CloudTasks-TaskName") != "" {
-		return "task"
+		return triggerTask
 	}
 	if r.Header.Get("X-CloudScheduler-JobName") != "" {
-		return "scheduler"
+		return triggerScheduler
 	}
-	return "unknown"
+	return triggerUnknown
 }
 
 func (h *OneShotHandler) writeResponse(w http.ResponseWriter, status int, name, outcome string) {

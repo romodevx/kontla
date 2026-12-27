@@ -53,9 +53,8 @@ func (l *AdvisoryJobLocker) TryLock(ctx context.Context, name string) (func(), b
 			discardConn(conn)
 			return
 		}
-		if err := conn.Close(); err != nil {
-			discardConn(conn)
-		}
+		// Close was attempted; do not discard the connection a second time.
+		_ = conn.Close()
 	}, true, nil
 }
 

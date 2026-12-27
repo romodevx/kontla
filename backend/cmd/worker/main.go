@@ -126,25 +126,29 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 		return err
 	}
 	if cfg.Mode == config.WorkerModeHTTP {
-		port, err := workerPort(lookup)
-		if err != nil {
-			return err
-		}
-		listener, err := net.Listen("tcp", workerListenAddress(cfg.Env, port))
-		if err != nil {
-			return fmt.Errorf("worker HTTP listen: %w", err)
-		}
-		locker, err := pgdb.NewAdvisoryJobLocker(pool)
-		if err != nil {
-			return err
-		}
-		return runHTTPMode(ctx, listener, reg, locker, logger)
+		return runHTTP(ctx, lookup, cfg.Env, pool, reg, logger)
 	}
 	runner, err := newRunner(pool, reg, logger)
 	if err != nil {
 		return err
 	}
 	return runner.Run(ctx)
+}
+
+func runHTTP(ctx context.Context, lookup config.Lookup, env config.Environment, pool *sql.DB, registry *worker.Registry, logger *slog.Logger) error {
+	port, err := workerPort(lookup)
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", workerListenAddress(env, port))
+	if err != nil {
+		return fmt.Errorf("worker HTTP listen: %w", err)
+	}
+	locker, err := pgdb.NewAdvisoryJobLocker(pool)
+	if err != nil {
+		return err
+	}
+	return runHTTPMode(ctx, listener, registry, locker, logger)
 }
 
 func workerListenAddress(env config.Environment, port int) string {
