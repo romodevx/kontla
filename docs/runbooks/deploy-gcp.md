@@ -533,6 +533,14 @@ runs periodic sweeps and maintenance jobs. Increase the Cloud SQL tier, API mini
 worker maximum instances after measuring launch traffic and latency. Cloud Tasks and Scheduler are
 in `us-south1` because they are unavailable in the application's `northamerica-south1` region.
 
+
+**Connection budget on `db-f1-micro`.** The tier defaults to 25 connections; Terraform sets
+`max_connections = 100` (`db_max_connections`). Each API or worker instance may open up to 20
+(two pools of 10), so launch caps are API ≤ 3 (prod) / 2 (staging) instances and worker ≤ 1,
+with 10 connections in reserve; the env tests check the sum. If Cloud SQL reports memory
+pressure or `too many connections`, move to `db-g1-small` (about +20 USD a month) before
+raising the caps.
+
 ## Load and activate a legal corpus version
 
 Run `corpusingest` from a reviewed source configuration, then inspect the manifest, source

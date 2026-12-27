@@ -94,3 +94,21 @@ variable "ai_settings" {
   })
   default = {}
 }
+
+variable "api_max_instances" {
+  description = "Upper bound of API instances (cost and DB connection guard; see the connection budget in main.tf)."
+  type        = number
+  default     = 2
+}
+
+variable "worker_max_instances" {
+  description = "Upper bound of on-demand worker instances (DB connection guard; see the connection budget in main.tf)."
+  type        = number
+  default     = 1
+}
+
+variable "db_max_connections" {
+  description = "PostgreSQL max_connections; db-f1-micro defaults to 25, too few for the API and worker pools."
+  type        = number
+  default     = 100
+}

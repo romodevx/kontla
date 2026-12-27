@@ -32,6 +32,16 @@ run "prod_deployer_only_promotes" {
   }
 
   assert {
+    condition     = var.api_max_instances * local.connections_per_api + var.worker_max_instances * local.connections_per_worker <= var.db_max_connections - local.reserved_connections
+    error_message = "API and worker pools must fit in db_max_connections (db-f1-micro defaults to 25)."
+  }
+
+  assert {
+    condition     = one([for f in module.database.instance_settings_flags : f.value if f.name == "max_connections"]) == tostring(var.db_max_connections)
+    error_message = "The database must set max_connections explicitly."
+  }
+
+  assert {
     condition     = google_artifact_registry_repository_iam_member.prod_deployer_promotes.role == "projects/test-staging/roles/ccImagePromoter"
     error_message = "The prod deployer gets the custom promoter role of the registry project, never writer."
   }

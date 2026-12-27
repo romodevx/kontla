@@ -42,6 +42,7 @@ module "database" {
   enable_public_ip            = var.db_bootstrap_public_ip
   network_id                  = module.network.network_id
   private_services_connection = module.network.private_services_connection
+  max_connections             = var.db_max_connections
   labels                      = local.labels
 }
 
@@ -57,7 +58,7 @@ module "app" {
   subnet_name          = module.network.run_subnet_name
   api_min_instances    = var.api_min_instances
   api_max_instances    = var.api_max_instances
-  worker_max_instances = 2
+  worker_max_instances = var.worker_max_instances
   fcm_project_id       = var.fcm_project_id
   db_server_ca_cert    = module.database.server_ca_cert
   labels               = local.labels
@@ -121,4 +122,14 @@ resource "google_project_iam_member" "prod_deployer_reads_scans" {
   project = var.registry_project_id
   role    = "roles/containeranalysis.occurrences.viewer"
   member  = "serviceAccount:${module.ci.deployer_service_account}"
+}
+
+# Connection budget (db-f1-micro at launch): every API instance opens up to two
+# pools (kt_app, kt_webhook) and every worker instance two (kt_worker,
+# kt_webhook) of pgdb.DefaultMaxOpenConns (10) each; migrate, the operator and
+# PostgreSQL's superuser slots need the reserve. Tests check the sum fits.
+locals {
+  connections_per_api    = 20
+  connections_per_worker = 20
+  reserved_connections   = 10
 }
