@@ -1,6 +1,8 @@
 package usecase_test
 
 import (
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +16,7 @@ func newLimitedResend(signUps *fakeSignUps, outbox *fakeOutbox, system *fakeSyst
 	return newKickedResend(signUps, outbox, system, emails, &fakeKicker{})
 }
 
-func newKickedResend(signUps *fakeSignUps, outbox *fakeOutbox, system *fakeSystem, emails usecase.RateLimiter, kicker *fakeKicker) *usecase.ResendVerification {
+func newKickedResend(signUps *fakeSignUps, outbox *fakeOutbox, system *fakeSystem, emails usecase.RateLimiter, kicker usecase.DeliveryKicker) *usecase.ResendVerification {
 	logger, _ := capturedLogs()
 	return usecase.NewResendVerification(usecase.ResendDeps{
 		System:  system,
@@ -102,4 +104,37 @@ func TestResendVerification_kickFailureDoesNotChangeSuccess(t *testing.T) {
 
 	require.NoError(t, uc.Execute(t.Context(), validEmail))
 	assert.Equal(t, 1, kicker.calls)
+}
+
+func TestResendVerification_kickIsBranchIndependentAndDoesNotLogSensitiveKickData(t *testing.T) {
+	tests := []struct {
+		name  string
+		limit int
+	}{
+		{name: "normal path", limit: 100},
+		{name: "rate limited silent path", limit: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs strings.Builder
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			kicker := &failingKicker{logger: logger}
+			system := &fakeSystem{}
+			uc := newKickedResend(&fakeSignUps{resendOutcome: usecase.CodeUnchanged}, &fakeOutbox{}, system, &fakeLimiter{limit: tt.limit}, kicker)
+
+			require.NoError(t, uc.Execute(t.Context(), validEmail))
+
+			assert.Equal(t, 1, kicker.calls)
+			assert.True(t, kicker.hasDeadline)
+			assert.False(t, kicker.inSystem, "kick must run after any unit of work")
+			if tt.limit > 0 {
+				assert.Equal(t, 1, system.calls)
+			} else {
+				assert.Zero(t, system.calls)
+			}
+			for _, secret := range []string{normalEmail, hexOf(emailHashOf(normalEmail)), "Bearer", "ya29."} {
+				assert.NotContains(t, logs.String(), secret)
+			}
+		})
+	}
 }

@@ -102,10 +102,16 @@ func (uc *Register) Execute(ctx context.Context, in RegisterInput) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryKickTimeout)
-	defer cancel()
-	uc.deps.Kicker.Kick(ctx)
+	kickDelivery(ctx, uc.deps.Kicker)
 	return nil
+}
+
+// kickDelivery gives every successful register/resend path the same detached,
+// bounded kick after its unit of work has returned.
+func kickDelivery(ctx context.Context, kicker DeliveryKicker) {
+	kickCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryKickTimeout)
+	defer cancel()
+	kicker.Kick(kickCtx)
 }
 
 // start runs inside the unit of work and returns the email to queue, if

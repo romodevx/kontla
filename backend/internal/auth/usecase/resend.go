@@ -90,7 +90,5 @@ func (uc *ResendVerification) Execute(ctx context.Context, rawEmail string) erro
 }
 
 func (uc *ResendVerification) kick(ctx context.Context) {
-	kickCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryKickTimeout)
-	defer cancel()
-	uc.deps.Kicker.Kick(kickCtx)
+	kickDelivery(ctx, uc.deps.Kicker)
 }

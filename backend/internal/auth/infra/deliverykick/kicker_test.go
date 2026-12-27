@@ -86,7 +86,7 @@ func TestKicker_logsOnlyStatusForTaskFailure(t *testing.T) {
 	defer metadata.Close()
 	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = io.WriteString(w, "private response body ana@example.mx deadbeef 123456")
+		_, _ = io.WriteString(w, "private response body ana@example.mx deadbeef Bearer ya29.secret 123456")
 	}))
 	defer tasks.Close()
 	kicker, err := deliverykick.New(deliverykick.Config{

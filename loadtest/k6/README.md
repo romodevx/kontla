@@ -35,6 +35,28 @@ under `infra/gcp/` does not set `AI_PROVIDER`, so shared deployments keep the de
 provider. The fake provider returns deterministic placeholder responses and makes no network
 calls; use it only for local development and load testing.
 
+# Auth register timing comparison (CT-2 AC5)
+
+`authRegisterTiming.js` compares register request p95 for a stream of unique new addresses and
+one already verified staging address. Run it manually against staging with current legal
+document versions and dedicated test addresses; never use production. The new address is
+varied by VU and iteration, so each request follows the new-address path. The verified address
+follows the notice path. Both scenarios send the same request shape and run at the same rate.
+
+```sh
+K6_BASE_URL=https://<staging-api-host> \
+K6_REGISTER_NEW_EMAIL=ct2-load@example.mx \
+K6_REGISTER_VERIFIED_EMAIL=ct2-verified@example.mx \
+K6_TERMS_VERSION=<current-terms-version> \
+K6_PRIVACY_VERSION=<current-integral-privacy-version> \
+K6_RATE=1 K6_RUN_DURATION=2m \
+k6 run loadtest/k6/authRegisterTiming.js
+```
+
+Inspect `http_req_duration{op:new}` and `http_req_duration{op:verified}` p95 in the k6
+summary. Compare repeated runs under the same staging load; the acceptance target is an
+absolute p95 difference below 10 ms. This is a manual staging observation, not a CI threshold.
+
 # Subscription k6 checks (M7-7.2)
 
 `subscriptionWebhook.js` and `subscriptionStatus.js` exercise `POST /v1/webhooks/revenuecat`,

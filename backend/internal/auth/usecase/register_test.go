@@ -2,6 +2,8 @@ package usecase_test
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,20 @@ type registerEnv struct {
 	emails   *fakeLimiter
 	logs     interface{ String() string }
 	kicker   *fakeKicker
+}
+
+type failingKicker struct {
+	logger      *slog.Logger
+	calls       int
+	hasDeadline bool
+	inSystem    bool
+}
+
+func (f *failingKicker) Kick(ctx context.Context) {
+	f.calls++
+	_, f.hasDeadline = ctx.Deadline()
+	f.inSystem = inSystem(ctx)
+	f.logger.WarnContext(ctx, "auth delivery task kick failed", slog.String("stage", "cloud_tasks"))
 }
 
 func newRegisterEnv(signUps *fakeSignUps, legal fakeLegal) *registerEnv {
@@ -81,6 +97,40 @@ func TestRegister_newEmailStartsASignUpAndSendsTheCode(t *testing.T) {
 	assert.False(t, e.kicker.inSystem, "kick runs after the unit of work returns")
 	assert.True(t, e.kicker.hasDeadline)
 	assert.LessOrEqual(t, time.Until(e.kicker.deadline), 2*time.Second)
+}
+
+func TestRegister_kickIsBranchIndependentAndDoesNotLogSensitiveKickData(t *testing.T) {
+	tests := []struct {
+		name    string
+		signUps *fakeSignUps
+	}{
+		{name: "new address", signUps: &fakeSignUps{startOutcome: usecase.CodeStarted}},
+		{name: "verified address", signUps: &fakeSignUps{existing: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs strings.Builder
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			e := newRegisterEnv(tt.signUps, currentDocs)
+			kicker := &failingKicker{logger: logger}
+			e.uc = usecase.NewRegister(usecase.RegisterDeps{
+				System: e.system, Clock: fixedClock, Entropy: zeroReader{}, Index: e.index,
+				Codes: concatCodes{}, Legal: currentDocs, SignUps: tt.signUps, Outbox: e.outbox,
+				Notices: e.throttle, Emails: e.emails,
+				Kicker: kicker, Logger: logger,
+			})
+
+			require.NoError(t, e.uc.Execute(t.Context(), validRegistration()))
+
+			assert.Equal(t, 1, e.system.calls)
+			assert.Equal(t, 1, kicker.calls, "the post-unit-of-work kick runs once on every successful branch")
+			assert.True(t, kicker.hasDeadline)
+			assert.False(t, kicker.inSystem)
+			for _, secret := range []string{normalEmail, hexOf(emailHashOf(normalEmail)), "Bearer", "ya29."} {
+				assert.NotContains(t, logs.String(), secret)
+			}
+		})
+	}
 }
 
 // D7: a live pending sign-up turns register into a resend; the store decides
