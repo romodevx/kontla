@@ -1,17 +1,23 @@
 # Alerts for worker scheduling and the on-demand auth delivery queue.
 locals {
   worker_freshness_jobs = {
+    auth_email_delivery = {
+      window = "600s"
+    }
+    key_reseal = {
+      window = "2700s"
+    }
     records_purge = {
       window = "10800s"
-      source = "scheduler"
     }
     revenuecat_events_purge = {
-      window = "172800s"
-      source = "scheduler"
+      window = "93600s"
     }
     subscriptions_reconcile = {
-      window = "1800s"
-      source = "worker"
+      window = "1200s"
+    }
+    reminders = {
+      window = "1200s"
     }
   }
 }
@@ -49,10 +55,9 @@ resource "google_monitoring_alert_policy" "scheduler_failed_attempt" {
 resource "google_logging_metric" "worker_freshness" {
   for_each = { for name, config in local.worker_freshness_jobs : name => config if contains(keys(google_cloud_scheduler_job.jobs), name) }
   project  = var.project_id
-  name     = "${var.name_prefix}-worker-${each.key}-success"
+  name     = "${var.name_prefix}-worker-${each.key}-ran"
 
-  # Use the worker event when it exists; Scheduler completion is the fallback.
-  filter = each.value.source == "worker" ? "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.name_prefix}-worker\" AND jsonPayload.event=\"subscriptions_reconcile_run\"" : "resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"${var.name_prefix}-${each.key}\" AND jsonPayload.\"@type\"=\"type.googleapis.com/google.cloud.scheduler.logging.AttemptFinished\" AND jsonPayload.status=\"SUCCESS\""
+  filter = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.name_prefix}-worker\" AND jsonPayload.job=\"${each.key}\" AND jsonPayload.outcome=\"ran\""
   metric_descriptor {
     metric_kind = "DELTA"
     value_type  = "INT64"
@@ -63,12 +68,12 @@ resource "google_monitoring_alert_policy" "scheduler_freshness" {
   for_each = google_logging_metric.worker_freshness
   project  = var.project_id
 
-  display_name = "${var.name_prefix}: ${each.key} has no successful run"
+  display_name = "${var.name_prefix}: ${each.key} has no worker run"
   combiner     = "OR"
   severity     = "ERROR"
 
   conditions {
-    display_name = "No ${each.key} success within its freshness window"
+    display_name = "No ${each.key} ran outcome within its freshness window"
     condition_absent {
       filter   = "metric.type=\"logging.googleapis.com/user/${each.value.name}\""
       duration = local.worker_freshness_jobs[each.key].window
@@ -80,7 +85,7 @@ resource "google_monitoring_alert_policy" "scheduler_freshness" {
   }
 
   documentation {
-    content   = local.worker_freshness_jobs[each.key].source == "worker" ? "No ${each.key} worker run log was observed within its freshness window. Check worker health and docs/runbooks/deploy-gcp.md, Worker alerts." : "No successful ${each.key} scheduler completion was observed within its freshness window. Check Cloud Scheduler, worker health, and docs/runbooks/deploy-gcp.md, Worker alerts."
+    content   = "No ${each.key} worker outcome=ran log was observed within its freshness window. A skipped scheduler request is not a successful job run. Check worker health and docs/runbooks/deploy-gcp.md, Worker alerts."
     mime_type = "text/markdown"
   }
 
@@ -153,7 +158,7 @@ resource "google_monitoring_alert_policy" "worker_admin_activity" {
       filter = <<-EOT
         log_id("cloudaudit.googleapis.com/activity") AND (
           (protoPayload.serviceName="cloudscheduler.googleapis.com" AND protoPayload.methodName=~"(PauseJob|DeleteJob|UpdateJob)$") OR
-          (protoPayload.serviceName="cloudtasks.googleapis.com" AND protoPayload.methodName=~"(PauseQueue|PurgeQueue)$" AND protoPayload.resourceName=~"auth-delivery") OR
+          (protoPayload.serviceName="cloudtasks.googleapis.com" AND protoPayload.methodName=~"(UpdateQueue|DeleteQueue|PauseQueue|ResumeQueue|PurgeQueue|SetIamPolicy)$" AND protoPayload.resourceName=~"auth-delivery") OR
           (protoPayload.serviceName="run.googleapis.com" AND protoPayload.methodName=~"SetIamPolicy$" AND protoPayload.resourceName=~"${var.name_prefix}-worker") OR
           (protoPayload.serviceName="iam.googleapis.com" AND protoPayload.methodName=~"SetIamPolicy$" AND protoPayload.resourceName=~"${var.name_prefix}-jobs-invoker")
         )

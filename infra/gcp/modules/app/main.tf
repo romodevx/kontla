@@ -365,9 +365,9 @@ resource "google_cloud_tasks_queue" "auth_delivery" {
   }
   retry_config {
     max_attempts       = 3
-    min_backoff        = "1s"
-    max_backoff        = "30s"
-    max_retry_duration = "600s"
+    min_backoff        = "10s"
+    max_backoff        = "60s"
+    max_retry_duration = "120s"
   }
   http_target {
     http_method = "POST"

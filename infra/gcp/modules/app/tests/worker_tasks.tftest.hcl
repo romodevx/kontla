@@ -49,7 +49,7 @@ run "worker_jobs_and_api_wiring" {
     error_message = "Only the jobs invoker service account receives worker invoker."
   }
   assert {
-    condition     = google_cloud_tasks_queue.auth_delivery[0].location == "us-south1" && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_dispatches_per_second == 1 && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_concurrent_dispatches == 1 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_attempts == 3 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].min_backoff == "1s" && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_backoff == "30s" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].uri_override_enforce_mode == "ALWAYS" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].host == "kt-test-worker-abc.a.run.app" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].path_override[0].path == "/jobs/auth_email_delivery" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].scheme == "HTTPS" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].http_method == "POST" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].oidc_token[0].service_account_email == "kt-test-jobs-invoker@test-project.iam.gserviceaccount.com" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].oidc_token[0].audience == "https://kt-test-worker-abc.a.run.app"
+    condition     = google_cloud_tasks_queue.auth_delivery[0].location == "us-south1" && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_dispatches_per_second == 1 && google_cloud_tasks_queue.auth_delivery[0].rate_limits[0].max_concurrent_dispatches == 1 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_attempts == 3 && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].min_backoff == "10s" && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_backoff == "60s" && google_cloud_tasks_queue.auth_delivery[0].retry_config[0].max_retry_duration == "120s" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].uri_override_enforce_mode == "ALWAYS" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].host == "kt-test-worker-abc.a.run.app" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].path_override[0].path == "/jobs/auth_email_delivery" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].uri_override[0].scheme == "HTTPS" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].http_method == "POST" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].oidc_token[0].service_account_email == "kt-test-jobs-invoker@test-project.iam.gserviceaccount.com" && google_cloud_tasks_queue.auth_delivery[0].http_target[0].oidc_token[0].audience == "https://kt-test-worker-abc.a.run.app"
     error_message = "Auth delivery queue has the required region and dispatch/retry limits."
   }
   assert {
@@ -77,8 +77,16 @@ run "worker_jobs_and_api_wiring" {
     error_message = "Every scheduler job has a failed-attempt alert."
   }
   assert {
-    condition     = contains(keys(google_monitoring_alert_policy.scheduler_freshness), "records_purge") && contains(keys(google_monitoring_alert_policy.scheduler_freshness), "revenuecat_events_purge")
-    error_message = "Promised purge jobs have freshness alerts."
+    condition     = toset(keys(google_logging_metric.worker_freshness)) == toset(["auth_email_delivery", "key_reseal", "records_purge", "revenuecat_events_purge", "reminders"]) && alltrue([for name, metric in google_logging_metric.worker_freshness : strcontains(metric.filter, "jsonPayload.job=\"${name}\"") && strcontains(metric.filter, "jsonPayload.outcome=\"ran\"")])
+    error_message = "Every enabled base job has a freshness metric sourced from its worker ran outcome."
+  }
+  assert {
+    condition     = google_monitoring_alert_policy.scheduler_freshness["auth_email_delivery"].conditions[0].condition_absent[0].duration == "600s" && google_monitoring_alert_policy.scheduler_freshness["key_reseal"].conditions[0].condition_absent[0].duration == "2700s" && google_monitoring_alert_policy.scheduler_freshness["records_purge"].conditions[0].condition_absent[0].duration == "10800s" && google_monitoring_alert_policy.scheduler_freshness["revenuecat_events_purge"].conditions[0].condition_absent[0].duration == "93600s" && google_monitoring_alert_policy.scheduler_freshness["reminders"].conditions[0].condition_absent[0].duration == "1200s"
+    error_message = "Worker freshness alerts use the requested absence windows."
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "UpdateQueue") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "DeleteQueue") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "PauseQueue") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "ResumeQueue") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "PurgeQueue") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "SetIamPolicy") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "cloudscheduler.googleapis.com") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "run.googleapis.com") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "jobs-invoker") && strcontains(google_monitoring_alert_policy.worker_admin_activity.conditions[0].condition_matched_log[0].filter, "auth-delivery")
+    error_message = "Worker admin activity includes Cloud Tasks queue changes and IAM policy changes."
   }
   assert {
     condition     = length(google_monitoring_alert_policy.auth_delivery_queue) == 2 && google_monitoring_alert_policy.worker_admin_activity.display_name != ""
@@ -101,7 +109,7 @@ run "subscriptions_scheduler_is_enabled_with_the_module" {
     error_message = "Subscriptions reconciliation is scheduled only when subscriptions are enabled."
   }
   assert {
-    condition     = contains(keys(google_monitoring_alert_policy.scheduler_freshness), "subscriptions_reconcile")
+    condition     = contains(keys(google_logging_metric.worker_freshness), "subscriptions_reconcile") && strcontains(google_logging_metric.worker_freshness["subscriptions_reconcile"].filter, "jsonPayload.job=\"subscriptions_reconcile\"") && google_monitoring_alert_policy.scheduler_freshness["subscriptions_reconcile"].conditions[0].condition_absent[0].duration == "1200s"
     error_message = "Subscriptions reconciliation has a freshness alert when enabled."
   }
 }
