@@ -23,12 +23,17 @@ func TestLoadWorker(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{"APP_ENV": "dev"},
-			want: config.WorkerConfig{Env: config.EnvDev, LogLevel: slog.LevelInfo},
+			want: config.WorkerConfig{Env: config.EnvDev, LogLevel: slog.LevelInfo, Mode: config.WorkerModePoll},
+		},
+		{
+			name: "http mode",
+			env:  map[string]string{"APP_ENV": "dev", "WORKER_MODE": "http"},
+			want: config.WorkerConfig{Env: config.EnvDev, LogLevel: slog.LevelInfo, Mode: config.WorkerModeHTTP},
 		},
 		{
 			name: "staging needs no HTTP settings",
 			env:  map[string]string{"APP_ENV": "staging", "LOG_LEVEL": "debug", "PORT": "not-read"},
-			want: config.WorkerConfig{Env: config.EnvStaging, LogLevel: slog.LevelDebug},
+			want: config.WorkerConfig{Env: config.EnvStaging, LogLevel: slog.LevelDebug, Mode: config.WorkerModePoll},
 		},
 	}
 	for _, tt := range tests {
@@ -39,6 +44,37 @@ func TestLoadWorker(t *testing.T) {
 			assert.Equal(t, dbURL, got.DatabaseURL.Reveal())
 			got.DatabaseURL = config.Secret{}
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestLoadWorker_rejectsInvalidMode(t *testing.T) {
+	_, err := config.LoadWorker(context.Background(), lookupFrom(map[string]string{
+		"APP_ENV": "dev", "WORKER_MODE": "serve",
+	}), stubSecrets{})
+
+	require.ErrorContains(t, err, `WORKER_MODE "serve"`)
+}
+
+func TestLoadWorker_httpModeRequiresCloudRunOrDev(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "outside Cloud Run", env: map[string]string{"APP_ENV": "staging", "WORKER_MODE": "http"}, want: "WORKER_MODE=http requires Cloud Run (K_SERVICE) or APP_ENV=dev"},
+		{name: "Cloud Run", env: map[string]string{"APP_ENV": "staging", "WORKER_MODE": "http", "K_SERVICE": "kt-worker"}},
+		{name: "dev", env: map[string]string{"APP_ENV": "dev", "WORKER_MODE": "http"}},
+		{name: "empty K_SERVICE", env: map[string]string{"APP_ENV": "staging", "WORKER_MODE": "http", "K_SERVICE": ""}, want: "WORKER_MODE=http requires Cloud Run (K_SERVICE) or APP_ENV=dev"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := config.LoadWorker(context.Background(), lookupFrom(tt.env), stubSecrets{})
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.want)
 		})
 	}
 }

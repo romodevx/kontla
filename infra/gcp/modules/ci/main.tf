@@ -55,7 +55,7 @@ resource "google_service_account_iam_member" "deployer_wif" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.environment/${var.github_environment}"
 }
 
-# Deploy revisions of the services, worker pools and jobs, and execute the migrate job.
+# Deploy revisions of the services and jobs, and execute the migrate job.
 resource "google_project_iam_member" "deployer_run" {
   project = var.project_id
   role    = "roles/run.developer"

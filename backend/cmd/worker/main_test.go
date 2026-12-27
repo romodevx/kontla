@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -15,6 +19,7 @@ import (
 	"github.com/romodevx/kontla/backend/internal/platform/config"
 	"github.com/romodevx/kontla/backend/internal/platform/logging"
 	"github.com/romodevx/kontla/backend/internal/platform/pgdb"
+	"github.com/romodevx/kontla/backend/internal/platform/worker"
 	reminders "github.com/romodevx/kontla/backend/internal/reminders/usecase"
 )
 
@@ -29,6 +34,93 @@ func TestRun_refusesAnInvalidConfiguration(t *testing.T) {
 	err := run(t.Context(), lookupFrom(map[string]string{}), &bytes.Buffer{})
 
 	require.ErrorContains(t, err, "APP_ENV is required")
+}
+
+func TestWorkerPort_defaultsAndValidates(t *testing.T) {
+	port, err := workerPort(lookupFrom(map[string]string{}))
+	require.NoError(t, err)
+	assert.Equal(t, defaultWorkerPort, port)
+
+	port, err = workerPort(lookupFrom(map[string]string{"PORT": "9090"}))
+	require.NoError(t, err)
+	assert.Equal(t, 9090, port)
+
+	_, err = workerPort(lookupFrom(map[string]string{"PORT": "0"}))
+	require.ErrorContains(t, err, "PORT")
+}
+
+func TestWorkerListenAddressBindsDevOnlyToLoopback(t *testing.T) {
+	assert.Equal(t, "127.0.0.1:8080", workerListenAddress(config.EnvDev, 8080))
+	assert.Equal(t, ":8080", workerListenAddress(config.EnvStaging, 8080))
+}
+
+func TestServeHTTP_startsOnListenerAndShutsDown(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var registry worker.Registry
+	require.NoError(t, registry.Register(httpTestJob{}, time.Minute))
+	serveResult := make(chan error, 1)
+	go func() {
+		serveResult <- runHTTPMode(ctx, listener, &registry, httpTestLocker{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+
+	response, err := http.Post("http://"+listener.Addr().String()+"/jobs/example", "text/plain", nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.JSONEq(t, `{"job":"example","status":"ran"}`, readResponseBody(t, response))
+	require.NoError(t, response.Body.Close())
+	cancel()
+
+	select {
+	case err := <-serveResult:
+		assert.NoError(t, err)
+	case <-time.After(workerShutdownTimeout + time.Second):
+		t.Fatal("HTTP server did not shut down")
+	}
+}
+
+func TestHTTPWriteTimeoutUsesLongestRegisteredJob(t *testing.T) {
+	var registry worker.Registry
+	require.NoError(t, registry.Register(longerHTTPTestJob{}, 3*time.Minute))
+	require.NoError(t, registry.Register(longHTTPTestJob{}, 7*time.Minute))
+
+	assert.Equal(t, 7*time.Minute+workerWriteTimeoutMargin, httpWriteTimeout(&registry))
+	assert.GreaterOrEqual(t, workerReadHeaderTimeout, time.Second)
+	assert.GreaterOrEqual(t, workerReadTimeout, time.Second)
+	assert.GreaterOrEqual(t, workerIdleTimeout, time.Second)
+}
+
+type longHTTPTestJob struct{}
+
+func (longHTTPTestJob) Name() string              { return "long_example" }
+func (longHTTPTestJob) Interval() time.Duration   { return 10 * time.Minute }
+func (longHTTPTestJob) Run(context.Context) error { return nil }
+
+type longerHTTPTestJob struct{}
+
+func (longerHTTPTestJob) Name() string              { return "longer_example" }
+func (longerHTTPTestJob) Interval() time.Duration   { return 5 * time.Minute }
+func (longerHTTPTestJob) Run(context.Context) error { return nil }
+
+type httpTestJob struct{}
+
+func (httpTestJob) Name() string              { return "example" }
+func (httpTestJob) Interval() time.Duration   { return time.Minute }
+func (httpTestJob) Run(context.Context) error { return nil }
+
+type httpTestLocker struct{}
+
+func (httpTestLocker) TryLock(context.Context, string) (func(), bool, error) {
+	return func() {}, true, nil
+}
+
+func readResponseBody(t *testing.T, response *http.Response) string {
+	t.Helper()
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return string(body)
 }
 
 func TestRun_refusesAnUnparsableDatabaseURL(t *testing.T) {

@@ -13,7 +13,7 @@ name: deploy
 # resolve the tag to digests and verify each attestation (signed by this workflow, from
 # dev) -> vulnerability scan gate (no CRITICAL; evidence kept 90 days) -> migrate job
 # (kt_owner) -> API revision with no traffic -> smoke /healthz on it -> shift 100% ->
-# worker pool. Everything deploys BY DIGEST (REL-09 F6). Production then
+# worker service. Everything deploys BY DIGEST (REL-09 F6). Production then
 # tags the images prod-<sha>, which the registry never cleans up (F10).
 # Migrations are expand/contract, so the running revision keeps working after them.
 #
@@ -21,7 +21,7 @@ name: deploy
 # accepts this repository, the job's GitHub environment, and its branch (dev / main).
 # Per-environment settings are GitHub *environment variables* (not secrets: none of
 # them is sensitive): GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOYER_SA,
-# GCP_REGISTRY, API_SERVICE, WORKER_POOL, MIGRATE_JOB (terraform output github_variables).
+# GCP_REGISTRY, API_SERVICE, WORKER_SERVICE, MIGRATE_JOB (terraform output github_variables).
 
 on:
   workflow_run:
@@ -315,7 +315,7 @@ jobs:
       REGION: ${{ vars.GCP_REGION }}
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
       API_SERVICE: ${{ vars.API_SERVICE }}
-      WORKER_POOL: ${{ vars.WORKER_POOL }}
+      WORKER_SERVICE: ${{ vars.WORKER_SERVICE }}
       MIGRATE_JOB: ${{ vars.MIGRATE_JOB }}
       CLOUDSDK_CORE_DISABLE_PROMPTS: '1'
     steps:
@@ -501,7 +501,7 @@ jobs:
       - name: Deploy worker
         env:
           IMAGE: ${{ steps.images.outputs.worker }}
-        run: gcloud run worker-pools deploy "$WORKER_POOL" --region "$REGION" --image "$IMAGE" --quiet
+        run: gcloud run deploy "$WORKER_SERVICE" --region "$REGION" --image "$IMAGE" --quiet
       # REL-09 F10: the registry's KEEP policy never deletes prod-* tags, so every image
       # production ran stays available as a rollback target.
       - name: Tag the promoted images prod-<sha>
@@ -526,6 +526,6 @@ jobs:
           {
             echo "### Deployed \`$SHA\` to $ENVIRONMENT"
             echo "- API revision: \`$REV\`"
-            echo "- Worker pool: \`$WORKER_POOL\`"
+            echo "- Worker service: \`$WORKER_SERVICE\`"
             echo "- Promote to production: dispatch this workflow from main with image_tag=\`$SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"

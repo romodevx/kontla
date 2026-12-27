@@ -22,15 +22,15 @@ variables.
 | Piece | staging (`kt-staging-*`) | prod (`kt-prod-*`) |
 |---|---|---|
 | Project | `<staging-project-id>` | `<prod-project-id>` (separate project: separate IAM, billing view, blast radius) |
-| API | Cloud Run service, 1 vCPU / 1 GiB, `GOMEMLIMIT=870MiB`, 0–2 instances | same size, 1–6 instances (1 warm: no cold start in the p95 budget) |
-| Worker | Cloud Run **worker pool** (the binary serves no HTTP), 1 instance, 1 vCPU / 512 MiB | same |
+| API | Cloud Run service, 1 vCPU / 1 GiB, `GOMEMLIMIT=870MiB`, 0–2 instances | same size, 0–6 instances at launch; raise the minimum if cold starts exceed the latency budget |
+| Worker | Private Cloud Run HTTP service, 0–2 instances, 1 vCPU / 512 MiB, request based billing; Cloud Tasks and Scheduler authenticate as the jobs invoker | same |
 | Migrations | Cloud Run job `migrate up`, as `kt_owner`, run by CD before every deploy | same |
-| Database | Cloud SQL PG 18 Enterprise `db-f1-micro`, ZONAL, private IP, 7 backups, 7-day PITR | `db-custom-1-3840`, ZONAL (REGIONAL = owner decision), 30 backups, 7-day PITR |
+| Database | Cloud SQL PG 18 Enterprise `db-f1-micro`, ZONAL, private IP, 7 backups, 7-day PITR | `db-f1-micro` at launch (raise after measuring), ZONAL, private IP, 30 backups, 7-day PITR |
 | Images | Artifact Registry `kontla` (immutable tags = git SHA, cleanup policy) | pulls the **same** images from the staging registry; prod never builds |
 | CI identity | WIF provider: this repo + GitHub environment `staging` + `refs/heads/dev` | this repo + environment `production` + `refs/heads/main` |
 
 Each workload has its own service account and reads only its own secrets: the API
-(`kt_app`) and worker (`kt_worker`) each have a `DATABASE_URL`; API and worker also receive
+(`kt_app`) and worker service (`kt_worker`) each have a `DATABASE_URL`; API and worker service also receive
 the optional `SUBSCRIPTIONS_DATABASE_URL` as `kt_webhook`; migrate has
 `MIGRATE_DATABASE_URL` (`kt_owner`). Backups, PITR logs and secret replicas stay in
 `northamerica-south1`. Module flags stay in the database (seeded OFF by the migrations);
@@ -224,8 +224,49 @@ GRANT kt_comp_admin TO "operator@example.com" WITH INHERIT FALSE, SET TRUE;
 `secret_ids` lists `anthropic-api-key` only while `ai_enabled = true` (it is derived from the
 secrets the workloads reference): with AI off the workloads start without it; when enabling AI
 (§10) add a version before the apply that turns it on. This
-creates the API service, worker pool and migrate job with Google's placeholder `hello` image;
+creates the API service, worker service, authenticated Cloud Tasks queue, scheduled jobs and migrate job with Google's placeholder `hello` image;
 CD replaces it on the first deploy and Terraform ignores the image afterwards.
+
+### Worker triggers and alerts
+
+The `auth-delivery` queue has a queue-level HTTP target pinned to the worker's HTTPS host
+and `/jobs/auth_email_delivery` path. `ALWAYS` enforcement ignores the URL and OIDC token
+provided by a task creator. Cloud Tasks attaches the `jobs-invoker` OIDC identity with the
+worker service URI as its audience. The API gets only `AUTH_DELIVERY_TASKS_QUEUE` and
+`AUTH_DELIVERY_TASKS_URL`; it has `roles/cloudtasks.enqueuer` on this queue and no
+`roles/iam.serviceAccountUser` on the invoker. Keep the queue to one dispatch per second,
+one concurrent dispatch, and three attempts (1–30 second backoff).
+
+During the staging smoke test, create an auth delivery task through the API and confirm the
+worker receives it on `/jobs/auth_email_delivery`. Also verify that the API can create the
+task without `actAs` on the invoker. If Cloud Tasks rejects task creation because queue-level
+tokens still require `actAs`, restore `roles/iam.serviceAccountUser` for the API **on the
+jobs-invoker service account only**; do not grant it project-wide. Keep the Terraform comment
+and this note aligned with the observed behavior.
+
+The worker uses `INGRESS_TRAFFIC_INTERNAL_ONLY`; Cloud Tasks and Cloud Scheduler in the same
+project are expected to reach it. In staging, check that both trigger types succeed and that
+an unauthenticated public request is denied. If either Google service cannot reach the worker
+through internal ingress, change the worker to `INGRESS_TRAFFIC_ALL` while retaining the
+single `roles/run.invoker` binding to the jobs-invoker identity, and record the observed
+exception in the worker ADR before applying it.
+
+Terraform creates these alerts using the configured `alert_notification_channels`:
+
+- One Cloud Scheduler `ERROR` log alert per job.
+- Freshness: `subscriptions_reconcile` after 30 minutes (worker run log), `records_purge`
+  after 3 hours, and `revenuecat_events_purge` after 2 days (successful Scheduler logs).
+- Cloud Tasks queue depth above 10 for ten minutes and any failed dispatch attempt.
+- Admin Activity for scheduler job pause/delete/update, auth queue pause/purge, and IAM
+  changes on the worker service or jobs-invoker service account.
+
+On a freshness or failed-attempt alert, inspect the matching Scheduler and worker logs. To
+retry a scheduler job after correcting the cause, run
+`gcloud scheduler jobs run <prefix>-<job> --location us-south1 --project <project-id>`.
+For queue depth or dispatch failures, inspect `gcloud tasks queues describe auth-delivery
+--location us-south1 --project <project-id>` and worker IAM/ingress before resuming service.
+Treat an unexpected admin-activity alert as a security event and verify the actor in Cloud
+Audit Logs.
 
 ## 4. Secret values
 
@@ -313,7 +354,7 @@ secret; WIF needs no key). For production, `GCP_REGISTRY` is the **staging** reg
 
 ```sh
 for kv in GCP_PROJECT_ID=… GCP_REGION=… GCP_WIF_PROVIDER=… GCP_DEPLOYER_SA=… GCP_REGISTRY=… \
-          API_SERVICE=… WORKER_POOL=… MIGRATE_JOB=…; do
+          API_SERVICE=… WORKER_SERVICE=… MIGRATE_JOB=…; do
   gh variable set "${kv%%=*}" --env staging --body "${kv#*=}" --repo "$R"
 done
 # repeat with --env production
@@ -336,10 +377,10 @@ Setting it to anything else stops every deploy at once.
    commit = the deployed SHA) →
    vulnerability scan gate (§6.1) → migrate job (`gcloud run jobs executions list --job kt-staging-migrate`)
    → API revision with no traffic → `/healthz` smoke on its tag URL (`status: ok` requires
-   the database) → 100% traffic → worker pool.
+   the database) → 100% traffic → worker service.
 3. Check: `curl -s <api_url>/healthz` → `{"database":"ok","status":"ok","version":"<sha>"}`;
    worker logs show `worker started` and `leadership acquired`
-   (`gcloud logging read 'resource.type="cloud_run_worker_pool"' --limit 20 --project …`).
+   (`gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="kt-<env>-worker"' --limit 20 --project …`).
 4. Production, after staging has run that SHA and the release is on `main`. The
    `production` environment deploys only from `main`, so the **first** production deploy
    waits for the first release merge `dev` → `main` (owner approval, merge commit + SemVer
@@ -436,8 +477,7 @@ was serving before it.
   `ai_idempotency_keys` row of kind `activity` before narrowing the kind constraints. That
   loses the activity-suggestion metering history and frees that day's billed-call caps by
   the deleted calls. Prefer rolling the API back (above) and leaving the schema expanded.
-- **Worker**: `gcloud run worker-pools update-instance-split kt-<env>-worker --region northamerica-south1 --to-revisions <previous-revision>=100`,
-  or redeploy the previous image: `gcloud run worker-pools deploy kt-<env>-worker --image <registry>/worker:<previous-sha> --region northamerica-south1`.
+- **Worker service**: redeploy the known good digest with `gcloud run deploy "$WORKER_SERVICE" --region "$REGION" --image <registry>/worker@sha256:<previous-digest> --quiet`. The worker service does not use tagged traffic splits; the new revision becomes active immediately. Terraform ignores the image, so a later apply will not undo the rollback.
 - **Schema**: migrations are expand/contract, so the previous revision runs on the new
   schema; do not run `migrate down` in a shared environment without the owner and db-sr.
   In production the binary refuses `down` unless the execution sets
@@ -481,17 +521,25 @@ the GCP pricing calculator before the first apply; the budgets of §1 alert on d
 
 | Item | staging | prod (ZONAL) |
 |---|---|---|
-| Cloud SQL instance | `db-f1-micro`: ~$11 | `db-custom-1-3840`: ~$60 (REGIONAL: ~$120) |
-| Cloud SQL storage + backups + PITR logs | ~$3 | ~$8 |
-| Cloud Run API | ~$0–2 (scales to zero) | ~$20 (1 warm idle instance + traffic) |
-| Cloud Run worker pool, 1 vCPU / 512 MiB always on | ~$55 | ~$55 |
-| Secret Manager (13 secrets; the AI key has no version until §10), Artifact Registry, logging, network | ~$2 | ~$2 |
-| **Total** | **~$70/month** (~$15 with `worker_instances = 0`) | **~$145/month** (~$205 with REGIONAL) |
+| Cloud SQL (`db-f1-micro`, storage, backups and PITR) | ~$9–11 | ~$9–11 |
+| Cloud Run API | ~$0–2 (scales to zero) | ~$3–8 (scales to zero) |
+| Cloud Run worker service | Request-based billing; ~$0–1 at launch | Request-based billing; ~$0–1 at launch |
+| Cloud Tasks + Cloud Scheduler | Pennies; first 3 Scheduler jobs free, then $0.10/job/month | Pennies; first 3 Scheduler jobs free, then $0.10/job/month |
+| Secret Manager (13 secrets; AI key unvalued until §10), Artifact Registry, logging, network | ~$2 | ~$2–4 |
+| **Total** | **~$12–15/month** | **~$15–25/month** |
 
-The always-on worker is the largest line. Cheaper options, both owner decisions: pause the
-staging worker between test windows (`worker_instances = 0`), or have backend-sr add a
-run-once mode to `cmd/worker` so it runs as a Cloud Scheduler-triggered Cloud Run job
-(a few dollars a month; the jobs already tolerate gaps: leader lock, idempotent runs).
+The worker scales to zero between HTTP requests. Cloud Tasks handles normal auth delivery; Scheduler
+runs periodic sweeps and maintenance jobs. Increase the Cloud SQL tier, API minimum instances, or
+worker maximum instances after measuring launch traffic and latency. Cloud Tasks and Scheduler are
+in `us-south1` because they are unavailable in the application's `northamerica-south1` region.
+
+
+**Connection budget on `db-f1-micro`.** The tier defaults to 25 connections; Terraform sets
+`max_connections = 100` (`db_max_connections`). Each API or worker instance may open up to 20
+(two pools of 10), so launch caps are API ≤ 3 (prod) / 2 (staging) instances and worker ≤ 1,
+with 10 connections in reserve; the env tests check the sum. If Cloud SQL reports memory
+pressure or `too many connections`, move to `db-g1-small` (about +20 USD a month) before
+raising the caps.
 
 ## Load and activate a legal corpus version
 

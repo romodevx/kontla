@@ -22,3 +22,8 @@ output "server_ca_cert" {
   description = "PEM of the instance's server CA (public). Clients verify the server with it (sslmode=verify-ca)."
   value       = google_sql_database_instance.this.server_ca_cert[0].cert
 }
+
+output "instance_settings_flags" {
+  description = "Database flags set on the instance (names and values, no secrets)."
+  value       = google_sql_database_instance.this.settings[0].database_flags
+}

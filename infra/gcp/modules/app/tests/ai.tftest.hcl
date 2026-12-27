@@ -58,7 +58,7 @@ run "key_access_is_api_only" {
   }
 
   assert {
-    condition     = !contains([for e in google_cloud_run_v2_worker_pool.worker[0].template[0].containers[0].env : e.name], "ANTHROPIC_API_KEY")
+    condition     = !contains([for e in google_cloud_run_v2_service.worker[0].template[0].containers[0].env : e.name], "ANTHROPIC_API_KEY")
     error_message = "The worker never gets the key."
   }
 }
@@ -116,12 +116,12 @@ run "ai_enabled_defaults" {
   }
 
   assert {
-    condition     = !contains([for e in google_cloud_run_v2_worker_pool.worker[0].template[0].containers[0].env : e.name], "ANTHROPIC_API_KEY")
+    condition     = !contains([for e in google_cloud_run_v2_service.worker[0].template[0].containers[0].env : e.name], "ANTHROPIC_API_KEY")
     error_message = "The worker never gets the key while AI is enabled."
   }
 
   assert {
-    condition     = length([for e in google_cloud_run_v2_worker_pool.worker[0].template[0].containers[0].env : e.name if startswith(e.name, "AI_")]) == 0
+    condition     = length([for e in google_cloud_run_v2_service.worker[0].template[0].containers[0].env : e.name if startswith(e.name, "AI_")]) == 0
     error_message = "The worker never gets AI_* env while AI is enabled."
   }
 

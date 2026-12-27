@@ -50,6 +50,7 @@ type Runner struct {
 	newTicker       NewTicker
 	clock           clock.Clock
 	logger          *slog.Logger
+	jobLocker       Locker
 	lead            leadership
 }
 
@@ -67,6 +68,9 @@ func WithClock(c clock.Clock) Option { return func(r *Runner) { r.clock = c } }
 
 // WithLogger sets the logger (logging.New in cmd/); the default discards.
 func WithLogger(l *slog.Logger) Option { return func(r *Runner) { r.logger = l } }
+
+// WithJobLocker serializes each poll-mode run with one-shot HTTP runs.
+func WithJobLocker(locker Locker) Option { return func(r *Runner) { r.jobLocker = locker } }
 
 // NewRunner builds a Runner over the jobs registered in reg so far.
 func NewRunner(reg *Registry, elector Elector, opts ...Option) (*Runner, error) {
@@ -181,6 +185,20 @@ func (r *Runner) runIfLeader(ctx context.Context, e entry) {
 	runCtx, cancel := context.WithTimeout(leaderCtx, e.timeout)
 	defer cancel()
 	started := r.clock.Now()
+	if r.jobLocker != nil {
+		unlock, locked, err := r.jobLocker.TryLock(runCtx, e.job.Name())
+		if err != nil {
+			r.logger.WarnContext(ctx, "job lock failed", slog.String("job", e.job.Name()), slog.Any("error", err))
+			return
+		}
+		if !locked {
+			r.logger.DebugContext(ctx, "job skipped: lock held", slog.String("job", e.job.Name()))
+			return
+		}
+		if unlock != nil {
+			defer unlock()
+		}
+	}
 	err := runRecovering(runCtx, e.job)
 	r.logOutcome(ctx, e.job.Name(), r.clock.Now().Sub(started), err, runCtx.Err())
 }
