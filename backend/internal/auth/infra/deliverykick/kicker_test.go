@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,4 +152,91 @@ func TestKicker_respectsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	kicker.Kick(ctx)
+}
+
+func TestKicker_concurrentHangingMetadataIsSingleFlightAndContextBounded(t *testing.T) {
+	var metadataCalls atomic.Int32
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		metadataCalls.Add(1)
+		<-r.Context().Done()
+	}))
+	defer metadata.Close()
+	tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Error("task request should not be sent") }))
+	defer tasks.Close()
+	kicker, err := deliverykick.New(deliverykick.Config{
+		Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
+		TasksBaseURL: tasks.URL, MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clock.NewSystem(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	require.NoError(t, err)
+
+	const kicks = 12
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < kicks; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			kicker.Kick(ctx)
+		}()
+	}
+	close(start)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("kicks did not return after their context deadlines")
+	}
+	assert.EqualValues(t, 1, metadataCalls.Load())
+}
+
+func TestKicker_metadataFailuresAreSanitizedAndNegativelyCached(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		body       string
+		wantStatus string
+	}{
+		{name: "oversized", status: http.StatusOK, body: strings.Repeat("x", 64<<10+1)},
+		{name: "invalid JSON", status: http.StatusOK, body: "not-json"},
+		{name: "zero expiry", status: http.StatusOK, body: `{"access_token":"secret","expires_in":0}`},
+		{name: "client error", status: http.StatusBadRequest, body: "private body", wantStatus: "400"},
+		{name: "server error", status: http.StatusBadGateway, body: "private body", wantStatus: "502"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			var logs strings.Builder
+			metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer metadata.Close()
+			tasks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Error("task request should not be sent") }))
+			defer tasks.Close()
+			kicker, err := deliverykick.New(deliverykick.Config{
+				Queue: "projects/p/locations/l/queues/q", TargetURL: "https://worker.example/jobs/auth_email_delivery",
+				TasksBaseURL: tasks.URL, MetadataBaseURL: metadata.URL, HTTPClient: tasks.Client(), Clock: clock.NewSystem(),
+				Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+			})
+			require.NoError(t, err)
+
+			kicker.Kick(t.Context())
+			kicker.Kick(t.Context())
+
+			assert.EqualValues(t, 1, calls.Load(), "failed metadata fetch is briefly cached")
+			assert.Contains(t, logs.String(), `event=auth_kick_failed`)
+			assert.Contains(t, logs.String(), `error_class=metadata_token`)
+			if tt.wantStatus != "" {
+				assert.Contains(t, logs.String(), "status="+tt.wantStatus)
+			}
+			assert.NotContains(t, logs.String(), "private body")
+			assert.NotContains(t, logs.String(), "secret")
+		})
+	}
 }

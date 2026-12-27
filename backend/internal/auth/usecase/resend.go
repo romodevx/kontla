@@ -64,7 +64,7 @@ func (uc *ResendVerification) Execute(ctx context.Context, rawEmail string) erro
 		return fmt.Errorf("auth: sign-up budget: %w", err)
 	}
 	if !allowed {
-		uc.kick(ctx)
+		kickDelivery(ctx, uc.deps.Kicker)
 		return nil // silent, like the cooldown: not an oracle (US-A1c)
 	}
 	issued, err := issueCode(uc.deps.Entropy, uc.deps.Codes, emailHash)
@@ -85,10 +85,6 @@ func (uc *ResendVerification) Execute(ctx context.Context, rawEmail string) erro
 	if err != nil {
 		return err
 	}
-	uc.kick(ctx)
-	return nil
-}
-
-func (uc *ResendVerification) kick(ctx context.Context) {
 	kickDelivery(ctx, uc.deps.Kicker)
+	return nil
 }

@@ -43,7 +43,7 @@ type RegisterDeps struct {
 	Logger *slog.Logger
 }
 
-const deliveryKickTimeout = 2 * time.Second
+const deliveryKickTimeout = 1500 * time.Millisecond
 
 // Register starts a sign-up (US-A1a). Its only observable results are a
 // validation error or success: success looks the same for a new email, a

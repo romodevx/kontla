@@ -23,6 +23,7 @@ const (
 	defaultMetadataBase  = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 	maxResponseBodyBytes = 64 << 10
 	tokenRefreshSkew     = time.Minute
+	metadataFailureCache = 5 * time.Second
 )
 
 // Config contains the task target and optional HTTP endpoints for tests.
@@ -45,10 +46,27 @@ type Kicker struct {
 	clock            clock.Clock
 	logger           *slog.Logger
 
-	tokenMu      sync.Mutex
-	accessToken  string
-	tokenExpires time.Time
+	tokenMu       sync.Mutex
+	tokenCall     *tokenCall
+	accessToken   string
+	tokenExpires  time.Time
+	negativeUntil time.Time
+	negativeErr   error
 }
+
+type tokenCall struct {
+	done  chan struct{}
+	token string
+	err   error
+}
+
+type tokenFetchError struct {
+	err    error
+	status int
+}
+
+func (e *tokenFetchError) Error() string { return e.err.Error() }
+func (e *tokenFetchError) Unwrap() error { return e.err }
 
 // New validates dependencies and builds a Cloud Tasks kicker.
 func New(cfg Config) (*Kicker, error) {
@@ -84,7 +102,12 @@ func New(cfg Config) (*Kicker, error) {
 func (k *Kicker) Kick(ctx context.Context) {
 	accessToken, err := k.token(ctx)
 	if err != nil {
-		k.logger.WarnContext(ctx, "auth delivery task kick failed", slog.String("stage", "metadata_token"))
+		attrs := []any{slog.String("event", "auth_kick_failed"), slog.String("error_class", "metadata_token")}
+		var fetchErr *tokenFetchError
+		if errors.As(err, &fetchErr) && fetchErr.status != 0 {
+			attrs = append(attrs, slog.Int("status", fetchErr.status))
+		}
+		k.logger.WarnContext(ctx, "auth_kick_failed", attrs...)
 		return
 	}
 	body, err := json.Marshal(taskRequest{Task: task{
@@ -94,59 +117,102 @@ func (k *Kicker) Kick(ctx context.Context) {
 		},
 	}})
 	if err != nil {
-		k.logger.WarnContext(ctx, "auth delivery task kick failed", slog.String("stage", "encode"))
+		k.logKickFailure(ctx, "encode", 0)
 		return
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, k.tasksBaseURL+"/"+k.queue+"/tasks", bytes.NewReader(body))
 	if err != nil {
-		k.logger.WarnContext(ctx, "auth delivery task kick failed", slog.String("stage", "request"))
+		k.logKickFailure(ctx, "request", 0)
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := k.client.Do(req)
 	if err != nil {
-		k.logger.WarnContext(ctx, "auth delivery task kick failed", slog.String("stage", "cloud_tasks"))
+		k.logKickFailure(ctx, "cloud_tasks", 0)
 		return
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		k.logger.WarnContext(ctx, "auth delivery task kick failed", slog.String("stage", "cloud_tasks"), slog.Int("status", resp.StatusCode))
+		k.logKickFailure(ctx, "cloud_tasks", resp.StatusCode)
 	}
+}
+
+func (k *Kicker) logKickFailure(ctx context.Context, class string, status int) {
+	attrs := []any{slog.String("event", "auth_kick_failed"), slog.String("error_class", class)}
+	if status != 0 {
+		attrs = append(attrs, slog.Int("status", status))
+	}
+	k.logger.WarnContext(ctx, "auth_kick_failed", attrs...)
 }
 
 func (k *Kicker) token(ctx context.Context) (string, error) {
 	k.tokenMu.Lock()
-	defer k.tokenMu.Unlock()
 	now := k.clock.Now()
 	if k.accessToken != "" && now.Before(k.tokenExpires) {
-		return k.accessToken, nil
+		token := k.accessToken
+		k.tokenMu.Unlock()
+		return token, nil
 	}
+	if now.Before(k.negativeUntil) {
+		err := k.negativeErr
+		k.tokenMu.Unlock()
+		return "", err
+	}
+	if call := k.tokenCall; call != nil {
+		k.tokenMu.Unlock()
+		select {
+		case <-call.done:
+			return call.token, call.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	call := &tokenCall{done: make(chan struct{})}
+	k.tokenCall = call
+	k.tokenMu.Unlock()
+
+	call.token, call.err = k.fetchToken(ctx, now)
+	k.tokenMu.Lock()
+	if call.err != nil {
+		k.negativeUntil = k.clock.Now().Add(metadataFailureCache)
+		k.negativeErr = call.err
+	} else {
+		k.accessToken = call.token
+	}
+	k.tokenCall = nil
+	close(call.done)
+	k.tokenMu.Unlock()
+	return call.token, call.err
+}
+
+func (k *Kicker) fetchToken(ctx context.Context, now time.Time) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.metadataBaseURL, nil)
 	if err != nil {
-		return "", errors.New("metadata request could not be created")
+		return "", &tokenFetchError{err: errors.New("metadata request could not be created")}
 	}
 	req.Header.Set("Metadata-Flavor", "Google")
 	resp, err := k.client.Do(req)
 	if err != nil {
-		return "", errors.New("metadata token request failed")
+		return "", &tokenFetchError{err: errors.New("metadata token request failed")}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("metadata token status %d", resp.StatusCode)
+		return "", &tokenFetchError{err: fmt.Errorf("metadata token status %d", resp.StatusCode), status: resp.StatusCode}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil || len(raw) > maxResponseBodyBytes {
-		return "", errors.New("metadata token response is invalid")
+		return "", &tokenFetchError{err: errors.New("metadata token response is invalid")}
 	}
 	var result metadataToken
-	if err := json.Unmarshal(raw, &result); err != nil || result.AccessToken == "" || result.ExpiresIn < 0 {
-		return "", errors.New("metadata token response is invalid")
+	if err := json.Unmarshal(raw, &result); err != nil || result.AccessToken == "" || result.ExpiresIn <= 0 {
+		return "", &tokenFetchError{err: errors.New("metadata token response is invalid")}
 	}
-	k.accessToken = result.AccessToken
+	k.tokenMu.Lock()
 	k.tokenExpires = now.Add(time.Duration(result.ExpiresIn) * time.Second).Add(-tokenRefreshSkew)
-	return k.accessToken, nil
+	k.tokenMu.Unlock()
+	return result.AccessToken, nil
 }
 
 func requireHTTPS(name, raw string) error {

@@ -96,7 +96,7 @@ func TestRegister_newEmailStartsASignUpAndSendsTheCode(t *testing.T) {
 	assert.Equal(t, 1, e.kicker.calls, "kick after the unit of work succeeds")
 	assert.False(t, e.kicker.inSystem, "kick runs after the unit of work returns")
 	assert.True(t, e.kicker.hasDeadline)
-	assert.LessOrEqual(t, time.Until(e.kicker.deadline), 2*time.Second)
+	assert.LessOrEqual(t, time.Until(e.kicker.deadline), 1500*time.Millisecond)
 }
 
 func TestRegister_kickIsBranchIndependentAndDoesNotLogSensitiveKickData(t *testing.T) {
@@ -193,8 +193,26 @@ func TestRegister_rejectsInvalidInputBeforeTheDatabase(t *testing.T) {
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Zero(t, e.system.calls, "no unit of work")
 			assert.Empty(t, e.outbox.queued)
+			assert.Zero(t, e.kicker.calls, "validation errors do not kick")
 		})
 	}
+}
+
+func TestRegister_rateLimitedDoesNotKick(t *testing.T) {
+	e := newRegisterEnv(&fakeSignUps{startOutcome: usecase.CodeStarted}, currentDocs)
+	e.emails = &fakeLimiter{limit: 0}
+	e.uc = usecase.NewRegister(usecase.RegisterDeps{
+		System: e.system, Clock: fixedClock, Entropy: zeroReader{}, Index: e.index,
+		Codes: concatCodes{}, Legal: currentDocs, SignUps: e.signUps, Outbox: e.outbox,
+		Notices: e.throttle, Emails: e.emails, Kicker: e.kicker,
+	})
+
+	err := e.uc.Execute(t.Context(), validRegistration())
+
+	var limited *usecase.RateLimitedError
+	require.ErrorAs(t, err, &limited)
+	assert.Zero(t, e.system.calls)
+	assert.Zero(t, e.kicker.calls, "429 path does not kick")
 }
 
 func TestRegister_staleDocumentVersionIsRejectedForEveryEmail(t *testing.T) {
