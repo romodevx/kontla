@@ -217,7 +217,7 @@ Both come from the `subscriptions_reconcile_run` line (one per run, every 5 minu
 
 | Signal | Healthy | If not |
 |---|---|---|
-| `backlog_oldest_age_seconds` | below 900 | 1. Heartbeat present? If absent the worker is down or stuck: restart the worker pool. 2. A burst of events: each run retries due events oldest first, one pull per user however many of their events are due, until the backlog's time share (96 s) or the reserved budget share runs out; the ceiling is about 72 distinct users per run (about 860 an hour), see [Capacity](#capacity-and-load-test-results). `budget_spent` containing `backlog` is the normal end of a run that did not drain the backlog. Nothing is lost, and sync, the near-expiry pass and the daily sweep converge users sooner; see [Capacity](#capacity-and-load-test-results). 3. `subscription_event_retry` lines give the cause per event (`budget_spent`, `upstream`). 4. `subscription_event_gave_up`: an event retried for 48 h; the sweep still reconciles that user |
+| `backlog_oldest_age_seconds` | below 900 | 1. Heartbeat present? If absent the worker service is down or the job is stuck: inspect worker health and run `gcloud scheduler jobs run <prefix>-subscriptions_reconcile --location us-south1 --project <project-id>`. 2. A burst of events: each run retries due events oldest first, one pull per user however many of their events are due, until the backlog's time share (96 s) or the reserved budget share runs out; the ceiling is about 72 distinct users per run (about 860 an hour), see [Capacity](#capacity-and-load-test-results). `budget_spent` containing `backlog` is the normal end of a run that did not drain the backlog. Nothing is lost, and sync, the near-expiry pass and the daily sweep converge users sooner; see [Capacity](#capacity-and-load-test-results). 3. `subscription_event_retry` lines give the cause per event (`budget_spent`, `upstream`). 4. `subscription_event_gave_up`: an event retried for 48 h; the sweep still reconciles that user |
 | `sweep_lag_seconds` | below 86400 | The oldest `pro` holder (active or in billing grace) was last fully read more than a day ago. Worker down, the sweep share spent (`budget_spent` has `sweep`), or `read_failed.sweep` rising (one customer's read keeps failing: it moves to the back of the list and raises `subscriptions_reconcile_read_failed` with `consecutive_failures`) |
 | `sweep_mismatch.pro_revoked` | 0 | Each one is a lost revocation: RevenueCat delivery is missing events. Check the integration's delivery log in RevenueCat and `webhook_auth_failed` |
 | `read_failed` | empty | Per-phase counts of failed reads |
@@ -260,7 +260,7 @@ or waiting for tokens inside the 96 s (an ADR-0019 D8 change). The sweep covers 
 The backend writes one structured log line per signal (`jsonPayload.event`, never a user id,
 a store id or a payload); `infra/gcp/modules/app/monitoring_subscriptions.tf` turns them into
 log-based metrics and alert policies while `subscriptions_enabled = true`, on the API service
-and the worker pool. The two age metrics are distributions with explicit bucket edges at 900 s
+and the worker service. The two age metrics are distributions with explicit bucket edges at 900 s
 and 86400 s (up to 7 days), read with `ALIGN_PERCENTILE_99`: `ALIGN_MAX` is for numeric series
 only. Start every investigation in Cloud Logging filtered to the event.
 
@@ -272,7 +272,7 @@ only. Start every investigation in Cloud Logging filtered to the event.
 | Sync share exhausted | `revenuecat_budget_spent` (`share=sync`) | > 100 refusals in 10 min | App syncs answered 429 by our own budget (threat model T8): a sync flood, possibly many fresh trial accounts; check sign-ups and `subscription_sync` per user hash |
 | Backlog older than 15 min | `subscriptions_reconcile_run` (`backlog_oldest_age_seconds`) | p99 > 900 s for 15 min | Worker running? RevenueCat reachable? `subscription_event_retry` lines say why |
 | Sweep more than 24 h behind | `subscriptions_reconcile_run` (`sweep_lag_seconds`) | p99 > 86400 s | Worker schedule; the sweep share (`budget_spent` in the run line) |
-| Worker not running | `subscriptions_reconcile_heartbeat` (`module_enabled`) | absent for 15 min | The worker pool is down or the job is stuck; while it is, no backlog, sweep or refund alert can fire |
+| Worker not running | `subscriptions_reconcile_heartbeat` (`module_enabled`) | absent for 15 min | The worker service is down or the job is stuck; while it is, no backlog, sweep or refund alert can fire |
 | Transfers above baseline | `subscription_transfer` (no metric label; `subscription_hash` in the log line only) | > 2 in 24 h, all subscriptions | One purchase bouncing between accounts: shared Apple ID / Google account, or abuse. Group the day's `subscription_transfer` lines by `jsonPayload.subscription_hash` to find it; the keyed hash is never a metric label (cardinality, security review M7 L3) |
 | Alias conflict | `subscription_alias_conflict` | any | RevenueCat merged two of our users; both lost `pro` until resolved in RevenueCat (M7-7.4 procedure); comp as a temporary bridge |
 | Holder conflict | `subscription_holder_conflict` | any | A subscription another user still holds; the next read of the holder settles it |

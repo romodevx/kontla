@@ -54,3 +54,7 @@ of a scale-to-zero service once the response is sent.
   never to lost data: the outbox and every job are idempotent and resumable.
 - The `subscription_worker_absent` alert and the worker runbook read the service's logs
   instead of the pool's.
+- Accepted review deviations: HTTP concurrency is 4 while six jobs are scheduled; overlapping
+  jobs may wait/retry, and the worker DB pool still bounds connections. The AC1 test table
+  omits pending-unchanged/new-code and several resend branches; the kick-after-success
+  structure covers those paths, as recorded in the security review.

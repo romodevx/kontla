@@ -60,14 +60,10 @@ done
 gcloud auth application-default set-quota-project <staging-project-id>
 ```
 
-Budget alerts (cost guard), one per project, e.g. 50/90/100% of a monthly amount:
-
-```sh
-gcloud billing budgets create --billing-account=<billing-account-id> \
-  --display-name="kt-staging" --budget-amount=<amount>USD \
-  --filter-projects=projects/<staging-project-id> \
-  --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0
-```
+Billing budgets are owned and were created by the owner outside Terraform, one per project,
+in MXN, with alert thresholds at 50%, 90% and 100%: staging is MXN 500 per month and
+production is MXN 1,000 per month. These budgets cover their respective GCP projects,
+including Cloud Run and Cloud Tasks. Terraform does not manage billing budgets.
 
 ## 2. One-time: Terraform state bucket
 
@@ -107,6 +103,14 @@ so apply staging first.
 terraform plan -out=tfplan && terraform apply tfplan
 terraform output   # github_variables, secret_ids, db_private_ip, db_connection_name
 ```
+
+**Existing worker-pool cut-over:** no staging or production environment exists today, so the
+first bootstrap is unaffected. If an environment already has a `kt-<env>-worker` Cloud Run
+worker pool, stop/delete that pool before the apply that creates the worker service and
+Scheduler jobs. First set its Terraform `deletion_protection` to `false` and apply that
+protection change; then delete the old pool and verify it is stopped. Only after that should
+the workloads/Scheduler apply proceed. Do this one environment at a time. Do not apply the
+service and Scheduler while the old pool can still run jobs.
 
 **3.2 Database roles, once, before any migration** (the roles of
 [key-rotation §0](key-rotation.md#0-prerequisites) and
@@ -235,10 +239,12 @@ provided by a task creator. Cloud Tasks attaches the `jobs-invoker` OIDC identit
 worker service URI as its audience. The API gets only `AUTH_DELIVERY_TASKS_QUEUE` and
 `AUTH_DELIVERY_TASKS_URL`; it has `roles/cloudtasks.enqueuer` on this queue and no
 `roles/iam.serviceAccountUser` on the invoker. Keep the queue to one dispatch per second,
-one concurrent dispatch, and three attempts (1–30 second backoff).
+one concurrent dispatch, and three attempts (10–60 second backoff, maximum retry duration
+two minutes).
 
-During the staging smoke test, create an auth delivery task through the API and confirm the
-worker receives it on `/jobs/auth_email_delivery`. Also verify that the API can create the
+During the staging smoke test, create an auth delivery task through the API with
+`url=https://example.invalid/x` and confirm the worker receives it on
+`/jobs/auth_email_delivery`, never the supplied URL. Also verify that the API can create the
 task without `actAs` on the invoker. If Cloud Tasks rejects task creation because queue-level
 tokens still require `actAs`, restore `roles/iam.serviceAccountUser` for the API **on the
 jobs-invoker service account only**; do not grant it project-wide. Keep the Terraform comment
@@ -254,11 +260,14 @@ exception in the worker ADR before applying it.
 Terraform creates these alerts using the configured `alert_notification_channels`:
 
 - One Cloud Scheduler `ERROR` log alert per job.
-- Freshness: `subscriptions_reconcile` after 30 minutes (worker run log), `records_purge`
-  after 3 hours, and `revenuecat_events_purge` after 2 days (successful Scheduler logs).
+- Freshness based on the worker's structured `job=<name>, outcome="ran"` line: auth email
+  delivery after 10 minutes, key reseal after 45 minutes, records purge after 3 hours,
+  RevenueCat events purge after 26 hours, reminders after 20 minutes, and
+  `subscriptions_reconcile` after 20 minutes when subscriptions are enabled. A Scheduler
+  `SUCCESS` can mean the worker returned `skipped`, so it does not satisfy freshness.
 - Cloud Tasks queue depth above 10 for ten minutes and any failed dispatch attempt.
-- Admin Activity for scheduler job pause/delete/update, auth queue pause/purge, and IAM
-  changes on the worker service or jobs-invoker service account.
+- Admin Activity for scheduler job pause/delete/update, auth queue update/delete/pause/resume/purge
+  and IAM changes on the queue, worker service or jobs-invoker service account.
 
 On a freshness or failed-attempt alert, inspect the matching Scheduler and worker logs. To
 retry a scheduler job after correcting the cause, run
@@ -267,6 +276,26 @@ For queue depth or dispatch failures, inspect `gcloud tasks queues describe auth
 --location us-south1 --project <project-id>` and worker IAM/ingress before resuming service.
 Treat an unexpected admin-activity alert as a security event and verify the actor in Cloud
 Audit Logs.
+
+### Staging smoke checklist (required before production cut-over)
+
+Record the date, environment and result for each check here before production cut-over:
+
+- **S1 — Register timing:** run `loadtest/k6/authRegisterTiming.js` against staging with the
+  kick enabled; the p50 and p95 deltas between new and verified addresses are each under
+  10 ms.
+- **S2 — Ingress and authentication:** an unauthenticated `curl` receives 403 or 404; both a
+  Scheduler invocation and a Cloud Task reach the worker through `INTERNAL_ONLY` ingress.
+- **S3 — Fixed task destination and least privilege:** from the API, create a task with
+  `url=https://example.invalid/x`; verify it lands on `/jobs/auth_email_delivery`. Confirm
+  task creation works without API `actAs` on the invoker service account.
+- **S4 — Pause drill:** pause a Scheduler job for 10 minutes and confirm its worker freshness
+  alert fires; pause the queue and confirm a sign-up code still arrives within 70 seconds via
+  the sweep, then resume both.
+- **S5 — Log secrecy:** inspect worker logs from the smoke requests and confirm no
+  `Authorization` value appears. Confirm Cloud Tasks queue logging remains off.
+
+Production cut-over waits for all five staging checks to pass and be recorded.
 
 ## 4. Secret values
 
