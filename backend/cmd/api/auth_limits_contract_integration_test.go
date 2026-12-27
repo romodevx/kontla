@@ -17,6 +17,7 @@ import (
 
 	"github.com/romodevx/kontla/backend/adapter/http/contracttest"
 	"github.com/romodevx/kontla/backend/internal/auth/domain"
+	"github.com/romodevx/kontla/backend/internal/platform/config"
 	"github.com/romodevx/kontla/backend/internal/platform/flags/flagtest"
 	"github.com/romodevx/kontla/backend/internal/platform/logging"
 	"github.com/romodevx/kontla/backend/internal/platform/pgtest"
@@ -131,7 +132,7 @@ func TestContract_authLoginLimits(t *testing.T) {
 	t.Run("the email's budget is shared by every API instance", func(t *testing.T) {
 		env := newLimitsEnv(t)
 		auth, err := newAuthModule(authWiring{
-			keys: testAuthKeys(), outbox: testOutboxKeys(), pool: env.app, tx: newAppTx(t, env.app), logger: logging.New(&syncBuffer{}, nil),
+			keys: testAuthKeys(), outbox: testOutboxKeys(), deliveryTasks: config.AuthDeliveryTasks{Noop: true}, pool: env.app, tx: newAppTx(t, env.app), logger: logging.New(&syncBuffer{}, nil),
 			now: time.Now, argon2: fastArgon2, purger: devAccountPurger(t),
 		})
 		require.NoError(t, err)

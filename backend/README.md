@@ -50,6 +50,12 @@ Configuration is read from the environment (`internal/platform/config`):
 | `SUBSCRIPTIONS_DATABASE_URL` | optional secret | the `kt_webhook` pool used by API and worker subscription writers; when present, boot checks the exact login role and rejects owner/BYPASSRLS/privileged profiles. Local `make api` and `make worker` build it from `KT_WEBHOOK_PASSWORD` |
 | `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` | `10` / `20` | token bucket per client IP (429 + `Retry-After`) |
 | `TRUSTED_PROXY_HOPS` | `0` in dev; **required** in staging/production | reverse proxies appending to `X-Forwarded-For`; `0` keys by the TCP peer (behind Cloud Run/a load balancer that would be one bucket for every client) |
+| `AUTH_DELIVERY_TASKS_QUEUE` | required outside dev | Cloud Tasks queue resource name: `projects/<project>/locations/<location>/queues/<queue>` |
+| `AUTH_DELIVERY_TASKS_URL` | required outside dev | HTTPS worker URL ending in `/jobs/auth_email_delivery` |
+
+Both auth delivery task settings must be set together. In dev, leaving both unset uses a
+no-op kicker and the local worker's five-second outbox poll; partial settings fail startup in
+every environment. The queue supplies the worker OIDC identity and enforces the target URL.
 
 `GET /healthz` answers 200 while the process serves; the body says whether the database is
 reachable (a bounded `SELECT 1` on the kt_app pool; `degraded`/`unreachable` when it fails). Every flagged
@@ -59,9 +65,15 @@ in-flight requests for up to 8 s.
 ### Running the worker
 
 `go run ./cmd/worker` runs the background jobs (`internal/platform/worker`, ADR-0001 O8). It
-reads `APP_ENV`, `LOG_LEVEL` and the `DATABASE_URL` secret, logged in as **`kt_worker`**, and
+reads `APP_ENV`, `LOG_LEVEL`, `WORKER_MODE` (`poll` by default) and the `DATABASE_URL` secret, logged in as **`kt_worker`**, and
 applies the same startup role check as the API (outside dev it refuses to start as an owner,
 SUPERUSER or BYPASSRLS role, or when the role cannot be verified).
+
+- **HTTP mode**: set `WORKER_MODE=http` to serve `GET /healthz` and `POST /jobs/{name}` on
+  `PORT` (default 8080). Cloud Run IAM authenticates callers. Each request runs one registered
+  job under its normal timeout and a per-job PostgreSQL advisory lock; a busy job returns
+  `skipped`, and failures return 500 for retry. SIGTERM cancels active job contexts and drains
+  the server.
 
 - **Push (reminders, M9-07)**: `FCM_PROJECT_ID` (plain variable) turns the FCM sender on;
   unset, the worker logs `push disabled` and the reminder job sends nothing and claims nothing

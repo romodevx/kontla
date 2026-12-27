@@ -1,7 +1,6 @@
 # The three workloads of the backend (ADR-0001) on Cloud Run:
 #   api     Cloud Run service, public HTTPS, logs in to PostgreSQL as kt_app
-#   worker  Cloud Run worker pool (no HTTP listener: the binary only runs jobs under a
-#           pg_try_advisory_lock leader), logs in as kt_worker
+#   worker  Private Cloud Run HTTP service for authenticated job requests, logs in as kt_worker
 #   migrate Cloud Run job running `migrate up` as kt_owner, executed by CD before deploys
 #
 # create_workloads = false on the first apply: Cloud Run refuses a revision whose secret
@@ -13,7 +12,7 @@
 locals {
   workloads = {
     api     = "API service (kt_app)"
-    worker  = "Worker pool (kt_worker)"
+    worker  = "Worker service (kt_worker)"
     migrate = "Migration job (kt_owner)"
   }
 
@@ -29,7 +28,10 @@ locals {
     RATE_LIMIT_BURST   = tostring(var.rate_limit_burst)
     REQUEST_TIMEOUT    = var.request_timeout
     GOMEMLIMIT         = var.api_gomemlimit
-  }, local.ai_env, local.subscriptions_env)
+    }, local.ai_env, local.subscriptions_env, var.create_workloads ? {
+    AUTH_DELIVERY_TASKS_QUEUE = "projects/${var.project_id}/locations/${var.jobs_location}/queues/${google_cloud_tasks_queue.auth_delivery[0].name}"
+    AUTH_DELIVERY_TASKS_URL   = "${google_cloud_run_v2_service.worker[0].uri}/jobs/auth_email_delivery"
+  } : {})
 
   # module_aiassist settings (backend/internal/platform/config/ai.go). Only on the API and
   # only when ai_enabled: with AI off the binary keeps its built-in defaults. Settings not
@@ -217,21 +219,24 @@ resource "google_cloud_run_v2_service_iam_member" "api_public" {
 
 # --- worker ----------------------------------------------------------------------------
 
-resource "google_cloud_run_v2_worker_pool" "worker" {
+resource "google_cloud_run_v2_service" "worker" {
   count               = var.create_workloads ? 1 : 0
   project             = var.project_id
   name                = "${var.name_prefix}-worker"
   location            = var.region
+  ingress             = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   deletion_protection = var.deletion_protection
   labels              = var.labels
 
-  scaling {
-    scaling_mode          = "MANUAL"
-    manual_instance_count = var.worker_instances
-  }
-
   template {
-    service_account = google_service_account.runtime["worker"].email
+    service_account                  = google_service_account.runtime["worker"].email
+    timeout                          = "690s"
+    max_instance_request_concurrency = 4
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.worker_max_instances
+    }
 
     vpc_access {
       egress = "PRIVATE_RANGES_ONLY"
@@ -261,11 +266,32 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
         mount_path = local.db_ca_dir
       }
 
+      ports {
+        container_port = 8080
+      }
+
       resources {
         limits = {
           cpu    = var.worker_cpu
           memory = var.worker_memory
         }
+        cpu_idle = true # request-based billing; the worker costs nothing while idle
+      }
+
+      env {
+        name  = "WORKER_MODE"
+        value = "http"
+      }
+
+      startup_probe {
+        http_get {
+          path = "/healthz"
+          port = 8080
+        }
+        initial_delay_seconds = 0
+        period_seconds        = 2
+        timeout_seconds       = 2
+        failure_threshold     = 15
       }
 
       dynamic "env" {
@@ -291,9 +317,7 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
     }
   }
 
-  # CD owns the image and the instance split: `gcloud run worker-pools deploy` (and the
-  # update-instance-split rollback) move instance_splits to the new revision, and a
-  # `terraform apply` must not move them back.
+  # CD owns the image; a Terraform apply must not roll a deploy back.
   lifecycle {
     ignore_changes = [
       template[0].containers[0].image,
@@ -301,7 +325,6 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
       template[0].labels,
       client,
       client_version,
-      instance_splits,
     ]
   }
 
@@ -310,6 +333,104 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
     google_secret_manager_secret_iam_member.db_ca,
     google_secret_manager_secret_version.db_ca,
   ]
+}
+
+# Cloud Tasks and Scheduler are unavailable in northamerica-south1. These jobs carry no
+# payload or personal data; task bodies contain only the fixed job trigger.
+resource "google_service_account" "jobs_invoker" {
+  count        = var.create_workloads ? 1 : 0
+  project      = var.project_id
+  account_id   = "${var.name_prefix}-jobs-invoker"
+  display_name = "Authenticated worker job invoker"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "worker_invoker" {
+  count    = var.create_workloads ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.worker[0].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.jobs_invoker[0].email}"
+}
+
+resource "google_cloud_tasks_queue" "auth_delivery" {
+  count    = var.create_workloads ? 1 : 0
+  project  = var.project_id
+  name     = "auth-delivery"
+  location = var.jobs_location
+
+  rate_limits {
+    max_dispatches_per_second = 1
+    max_concurrent_dispatches = 1
+  }
+  retry_config {
+    max_attempts       = 3
+    min_backoff        = "10s"
+    max_backoff        = "60s"
+    max_retry_duration = "120s"
+  }
+  http_target {
+    http_method = "POST"
+    uri_override {
+      host                      = element(split("/", trimprefix(google_cloud_run_v2_service.worker[0].uri, "https://")), 0)
+      scheme                    = "HTTPS"
+      uri_override_enforce_mode = "ALWAYS"
+      path_override {
+        path = "/jobs/auth_email_delivery"
+      }
+    }
+    oidc_token {
+      service_account_email = google_service_account.jobs_invoker[0].email
+      audience              = google_cloud_run_v2_service.worker[0].uri
+    }
+  }
+}
+
+resource "google_cloud_tasks_queue_iam_member" "api_enqueuer" {
+  count    = var.create_workloads ? 1 : 0
+  project  = var.project_id
+  location = var.jobs_location
+  name     = google_cloud_tasks_queue.auth_delivery[0].name
+  role     = "roles/cloudtasks.enqueuer"
+  member   = "serviceAccount:${google_service_account.runtime["api"].email}"
+}
+
+# If staging shows Cloud Tasks still requires actAs to create tasks with queue-level
+# tokens, restore serviceAccountUser scoped to this invoker SA and confirm in the runbook.
+
+locals {
+  scheduled_jobs = var.create_workloads ? merge({
+    # Timeouts mirror the registered Go jobs; attempt deadlines add a 30s margin.
+    auth_email_delivery     = { schedule = "* * * * *", timeout = "5s", attempt_deadline = "60s" }       # auth/usecase.DeliveryRunTimeout
+    reminders               = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" }  # worker remindersTimeout
+    key_reseal              = { schedule = "*/15 * * * *", timeout = "600s", attempt_deadline = "630s" } # keyrotation.RunTimeout
+    records_purge           = { schedule = "0 * * * *", timeout = "600s", attempt_deadline = "630s" }    # worker recordsPurgeTimeout
+    revenuecat_events_purge = { schedule = "30 3 * * *", timeout = "600s", attempt_deadline = "630s" }   # worker subscriptionsPurgeTimeout
+    }, var.subscriptions_enabled ? {
+    subscriptions_reconcile = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" } # worker subscriptionsReconcileTimeout
+  } : {}) : {}
+}
+
+resource "google_cloud_scheduler_job" "jobs" {
+  for_each         = local.scheduled_jobs
+  project          = var.project_id
+  region           = var.jobs_location
+  name             = "${var.name_prefix}-${each.key}"
+  schedule         = each.value.schedule
+  time_zone        = "America/Mexico_City"
+  attempt_deadline = each.value.attempt_deadline
+
+  retry_config {
+    retry_count = 1
+  }
+  http_target {
+    http_method = "POST"
+    uri         = "${google_cloud_run_v2_service.worker[0].uri}/jobs/${each.key}"
+    oidc_token {
+      service_account_email = google_service_account.jobs_invoker[0].email
+      audience              = google_cloud_run_v2_service.worker[0].uri
+    }
+  }
 }
 
 # Push reminders (M9-07) use the worker's own identity (Application Default

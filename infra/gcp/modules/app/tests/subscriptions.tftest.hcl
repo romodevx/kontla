@@ -23,7 +23,7 @@ run "subscriptions_disabled_by_default" {
   }
 
   assert {
-    condition     = length([for e in google_cloud_run_v2_worker_pool.worker[0].template[0].containers[0].env : e.name if startswith(e.name, "REVENUECAT_") || e.name == "SUBSCRIPTIONS_DATABASE_URL"]) == 0
+    condition     = length([for e in google_cloud_run_v2_service.worker[0].template[0].containers[0].env : e.name if startswith(e.name, "REVENUECAT_") || e.name == "SUBSCRIPTIONS_DATABASE_URL"]) == 0
     error_message = "No subscription configuration or secret references reach worker while disabled."
   }
 
@@ -64,7 +64,7 @@ run "webhook_secrets_are_api_only_and_bindings_are_per_secret" {
   }
 
   assert {
-    condition     = length([for e in google_cloud_run_v2_worker_pool.worker[0].template[0].containers[0].env : e.name if e.name == "REVENUECAT_WEBHOOK_AUTH" || e.name == "REVENUECAT_WEBHOOK_SIGNING_SECRET"]) == 0
+    condition     = length([for e in google_cloud_run_v2_service.worker[0].template[0].containers[0].env : e.name if e.name == "REVENUECAT_WEBHOOK_AUTH" || e.name == "REVENUECAT_WEBHOOK_SIGNING_SECRET"]) == 0
     error_message = "The worker must not receive either webhook secret."
   }
 
@@ -79,7 +79,7 @@ run "webhook_secrets_are_api_only_and_bindings_are_per_secret" {
   }
 
   assert {
-    condition     = contains([for e in google_cloud_run_v2_service.api[0].template[0].containers[0].env : e.name], "REVENUECAT_PRODUCT_PERIODS") && contains([for e in google_cloud_run_v2_worker_pool.worker[0].template[0].containers[0].env : e.name], "REVENUECAT_PRODUCT_PERIODS")
+    condition     = contains([for e in google_cloud_run_v2_service.api[0].template[0].containers[0].env : e.name], "REVENUECAT_PRODUCT_PERIODS") && contains([for e in google_cloud_run_v2_service.worker[0].template[0].containers[0].env : e.name], "REVENUECAT_PRODUCT_PERIODS")
     error_message = "Non-secret RevenueCat configuration is shared by the API and worker only when enabled."
   }
 

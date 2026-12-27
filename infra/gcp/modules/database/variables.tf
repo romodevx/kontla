@@ -85,3 +85,9 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+variable "max_connections" {
+  description = "PostgreSQL max_connections flag; null keeps the tier default (db-f1-micro: 25)."
+  type        = number
+  default     = null
+}

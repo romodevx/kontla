@@ -171,7 +171,7 @@ func newContractEnv(t *testing.T, db health.Pinger, options ...contractOption) c
 	// One kt_app unit of work for every module, as run() builds it.
 	appTx := newAppTx(t, app)
 	auth, err := newAuthModule(authWiring{
-		keys: testAuthKeys(), outbox: testOutboxKeys(), pool: app, tx: appTx, logger: logger, now: time.Now, argon2: fastArgon2,
+		keys: testAuthKeys(), outbox: testOutboxKeys(), deliveryTasks: config.AuthDeliveryTasks{Noop: true}, pool: app, tx: appTx, logger: logger, now: time.Now, argon2: fastArgon2,
 		purger: devAccountPurger(t),
 	})
 	require.NoError(t, err)

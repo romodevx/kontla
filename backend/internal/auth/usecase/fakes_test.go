@@ -100,6 +100,7 @@ var currentDocs = fakeLegal{current: map[domain.DocumentKind]string{
 type fakeSystem struct {
 	calls int
 	err   error
+	after func()
 }
 
 func (f *fakeSystem) System(ctx context.Context, work tx.Work) error {
@@ -107,7 +108,11 @@ func (f *fakeSystem) System(ctx context.Context, work tx.Work) error {
 	if f.err != nil {
 		return f.err
 	}
-	return work(context.WithValue(ctx, systemKey{}, true))
+	err := work(context.WithValue(ctx, systemKey{}, true))
+	if f.after != nil {
+		f.after()
+	}
+	return err
 }
 
 // systemKey marks a context inside fakeSystem's unit of work.
@@ -243,6 +248,25 @@ type fakeLimiter struct {
 	err    error
 	keys   []string
 	resets []string
+}
+
+type fakeKicker struct {
+	calls         int
+	deadline      time.Time
+	hasDeadline   bool
+	waitForCancel bool
+	ctxErr        error
+	inSystem      bool
+}
+
+func (f *fakeKicker) Kick(ctx context.Context) {
+	f.calls++
+	f.ctxErr = ctx.Err()
+	f.inSystem = inSystem(ctx)
+	f.deadline, f.hasDeadline = ctx.Deadline()
+	if f.waitForCancel {
+		<-ctx.Done()
+	}
 }
 
 func (f *fakeLimiter) Take(_ context.Context, key string) (bool, time.Duration, error) {

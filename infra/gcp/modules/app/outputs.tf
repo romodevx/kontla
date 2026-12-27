@@ -18,8 +18,8 @@ output "api_service_name" {
   value       = "${var.name_prefix}-api"
 }
 
-output "worker_pool_name" {
-  description = "Cloud Run worker pool of the worker."
+output "worker_service_name" {
+  description = "Cloud Run service of the worker."
   value       = "${var.name_prefix}-worker"
 }
 

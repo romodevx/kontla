@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/romodevx/kontla/backend/internal/auth/domain"
 	"github.com/romodevx/kontla/backend/internal/platform/clock"
@@ -37,8 +38,12 @@ type RegisterDeps struct {
 	// keyed by its blind index; resendVerification spends from the same
 	// budget (D7). Required.
 	Emails RateLimiter
+	// Kicker wakes the outbox worker after the transaction commits.
+	Kicker DeliveryKicker
 	Logger *slog.Logger
 }
+
+const deliveryKickTimeout = 1500 * time.Millisecond
 
 // Register starts a sign-up (US-A1a). Its only observable results are a
 // validation error or success: success looks the same for a new email, a
@@ -54,6 +59,9 @@ type Register struct {
 func NewRegister(deps RegisterDeps) *Register {
 	if deps.Emails == nil {
 		panic("auth: NewRegister needs an Emails RateLimiter")
+	}
+	if deps.Kicker == nil {
+		panic("auth: NewRegister needs a DeliveryKicker")
 	}
 	return &Register{deps: deps}
 }
@@ -84,13 +92,26 @@ func (uc *Register) Execute(ctx context.Context, in RegisterInput) error {
 	}
 	now := uc.deps.Clock.Now()
 	pending := PendingSignUp{Documents: req.acceptance.Documents(), AcceptedAt: now}
-	return uc.deps.System.System(ctx, func(ctx context.Context) error {
+	err = uc.deps.System.System(ctx, func(ctx context.Context) error {
 		email, err := uc.start(ctx, req, emailHash, issued, pending)
 		if err != nil || email == nil {
 			return err
 		}
 		return enqueue(ctx, uc.deps.Outbox, *email, now)
 	})
+	if err != nil {
+		return err
+	}
+	kickDelivery(ctx, uc.deps.Kicker)
+	return nil
+}
+
+// kickDelivery gives every successful register/resend path the same detached,
+// bounded kick after its unit of work has returned.
+func kickDelivery(ctx context.Context, kicker DeliveryKicker) {
+	kickCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryKickTimeout)
+	defer cancel()
+	kicker.Kick(kickCtx)
 }
 
 // start runs inside the unit of work and returns the email to queue, if

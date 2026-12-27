@@ -12,8 +12,8 @@
 // server's 30 s WriteTimeout; default 10s). Secrets: DATABASE_URL. The auth
 // module's keys load separately (LoadAuth).
 //
-// cmd/worker loads WorkerConfig instead (LoadWorker): APP_ENV, LOG_LEVEL and
-// DATABASE_URL only, since it serves no HTTP.
+// cmd/worker loads WorkerConfig instead (LoadWorker): APP_ENV, LOG_LEVEL,
+// WORKER_MODE and DATABASE_URL. PORT is read only when worker HTTP mode is on.
 package config
 
 import (
@@ -96,6 +96,8 @@ type Config struct {
 	AI AI
 	// Subscriptions contains validated RevenueCat configuration; it remains disabled when unset.
 	Subscriptions Subscriptions
+	// AuthDeliveryTasks configures on-demand auth email worker delivery.
+	AuthDeliveryTasks AuthDeliveryTasks
 }
 
 // Load reads and validates the configuration. The error joins every problem
