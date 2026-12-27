@@ -94,3 +94,13 @@ func (r *Registry) Names() []string {
 	}
 	return names
 }
+
+// Lookup returns the registered job and its run timeout.
+func (r *Registry) Lookup(name string) (Job, time.Duration, bool) {
+	for _, e := range r.entries {
+		if e.job.Name() == name {
+			return e.job, e.timeout, true
+		}
+	}
+	return nil, 0, false
+}

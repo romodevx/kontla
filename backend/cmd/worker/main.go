@@ -1,9 +1,9 @@
 // Command worker is the composition root of the background worker (ADR-0001
-// O8, docs/architecture/c4.md): it loads the configuration, checks that it
-// runs as a plain runtime role (kt_worker), registers the jobs and runs them
-// on the instance that holds the leader lock (pg_try_advisory_lock on a
-// dedicated connection) until SIGINT/SIGTERM. Shutdown cancels the running
-// jobs, waits for them and then resigns, so a standby takes over at once.
+// O8, docs/architecture/c4.md): it loads configuration, checks the kt_worker
+// runtime role and registers the shared job list. WORKER_MODE=poll (default)
+// runs those jobs under leader election; WORKER_MODE=http runs one job per
+// authenticated POST request, with per-job advisory locks for Cloud Tasks.
+// Both modes stop on SIGINT/SIGTERM and cancel in-flight work.
 //
 // Jobs: the records purge (M9-08, every hour, whatever the module flags say),
 // the auth email delivery (every 5 seconds: the emails register and resend
@@ -22,11 +22,15 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -49,6 +53,14 @@ import (
 
 // roleCheckTimeout bounds the startup check of the runtime database role.
 const roleCheckTimeout = 10 * time.Second
+
+const (
+	defaultWorkerPort       = 8080
+	minimumWorkerPort       = 1
+	maximumWorkerPort       = 65535
+	workerShutdownTimeout   = 10 * time.Second
+	workerReadHeaderTimeout = 5 * time.Second
+)
 
 func main() {
 	if err := runUntilSignal(); err != nil {
@@ -110,11 +122,72 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Mode == config.WorkerModeHTTP {
+		port, err := workerPort(lookup)
+		if err != nil {
+			return err
+		}
+		listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+		if err != nil {
+			return fmt.Errorf("worker HTTP listen: %w", err)
+		}
+		locker, err := pgdb.NewAdvisoryJobLocker(pool)
+		if err != nil {
+			return err
+		}
+		return runHTTPMode(ctx, listener, reg, locker, logger)
+	}
 	runner, err := newRunner(pool, reg, logger)
 	if err != nil {
 		return err
 	}
 	return runner.Run(ctx)
+}
+
+func runHTTPMode(ctx context.Context, listener net.Listener, registry *worker.Registry, locker worker.Locker, logger *slog.Logger) error {
+	handler, err := worker.NewOneShotHandler(registry, locker, logger)
+	if err != nil {
+		return err
+	}
+	return serveHTTP(ctx, listener, handler)
+}
+
+func workerPort(lookup config.Lookup) (int, error) {
+	value, ok := lookup("PORT")
+	if !ok || value == "" {
+		return defaultWorkerPort, nil
+	}
+	port, err := strconv.Atoi(value)
+	if err != nil || port < minimumWorkerPort || port > maximumWorkerPort {
+		return 0, fmt.Errorf("worker: PORT %q must be between %d and %d", value, minimumWorkerPort, maximumWorkerPort)
+	}
+	return port, nil
+}
+
+func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: workerReadHeaderTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	shutdownCtx, stopShutdown := context.WithCancel(context.Background())
+	defer stopShutdown()
+	go func() {
+		select {
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerShutdownTimeout)
+			defer cancel()
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				_ = server.Close()
+			}
+		case <-shutdownCtx.Done():
+		}
+	}()
+	err := server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return fmt.Errorf("worker HTTP serve: %w", err)
 }
 
 // recordsPurgeTimeout bounds one run of the records purge (its passes are

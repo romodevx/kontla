@@ -23,12 +23,17 @@ func TestLoadWorker(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{"APP_ENV": "dev"},
-			want: config.WorkerConfig{Env: config.EnvDev, LogLevel: slog.LevelInfo},
+			want: config.WorkerConfig{Env: config.EnvDev, LogLevel: slog.LevelInfo, Mode: config.WorkerModePoll},
+		},
+		{
+			name: "http mode",
+			env:  map[string]string{"APP_ENV": "dev", "WORKER_MODE": "http"},
+			want: config.WorkerConfig{Env: config.EnvDev, LogLevel: slog.LevelInfo, Mode: config.WorkerModeHTTP},
 		},
 		{
 			name: "staging needs no HTTP settings",
 			env:  map[string]string{"APP_ENV": "staging", "LOG_LEVEL": "debug", "PORT": "not-read"},
-			want: config.WorkerConfig{Env: config.EnvStaging, LogLevel: slog.LevelDebug},
+			want: config.WorkerConfig{Env: config.EnvStaging, LogLevel: slog.LevelDebug, Mode: config.WorkerModePoll},
 		},
 	}
 	for _, tt := range tests {
@@ -41,6 +46,14 @@ func TestLoadWorker(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestLoadWorker_rejectsInvalidMode(t *testing.T) {
+	_, err := config.LoadWorker(context.Background(), lookupFrom(map[string]string{
+		"APP_ENV": "dev", "WORKER_MODE": "serve",
+	}), stubSecrets{})
+
+	require.ErrorContains(t, err, `WORKER_MODE "serve"`)
 }
 
 func TestLoadWorker_errors(t *testing.T) {
