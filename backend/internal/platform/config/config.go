@@ -96,6 +96,8 @@ type Config struct {
 	AI AI
 	// Subscriptions contains validated RevenueCat configuration; it remains disabled when unset.
 	Subscriptions Subscriptions
+	// AuthDeliveryTasks configures on-demand auth email worker delivery.
+	AuthDeliveryTasks AuthDeliveryTasks
 }
 
 // Load reads and validates the configuration. The error joins every problem

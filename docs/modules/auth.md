@@ -48,10 +48,14 @@ sequenceDiagram
     API-->>U: 200 current versions (terms, privacy notice)
     U->>API: POST /v1/auth/register {email, accepted_documents}
     API->>DB: one tx: pending sign-up (no password, no name) + sealed email in auth_email_outbox
-    API-->>U: 202 verification_sent (same body and same work for new, pending or verified email)
+    API->>API: after commit, enqueue one worker kick for every successful register
+    API-->>U: 202 verification_sent (same body and same delivery kick for every email state)
     W->>DB: claim due emails (SKIP LOCKED, leased)
     W->>M: 6-digit code, or the D3 notice (dev: worker log)
     W->>DB: delete the row (or schedule its retry)
+    U->>API: POST /v1/auth/verify-email/resend {email}
+    API->>DB: one tx: replace code and sealed outbox email, or silently do nothing
+    API->>API: after commit, enqueue one worker kick even when no email was queued
     U->>API: POST /v1/auth/verify-email {email, code, password, name?}
     API->>DB: one tx: user + consents + trial (if email never had one), pending row consumed
     API-->>U: 201 AuthSession {user, tokens}
@@ -68,6 +72,24 @@ sequenceDiagram
     API->>DB: one tx: user and everything it owns cascade; trial_registry HMAC stays
     API-->>U: 204 (wrong password: 403 invalid_password, nothing deleted)
 ```
+
+### Email delivery and timing
+
+Register and resend enqueue email content in the outbox inside their unit of work. After a
+successful commit, each request creates exactly one Cloud Task that POSTs to the configured
+worker's `/jobs/auth_email_delivery` endpoint. The queue enforces the target URL and supplies
+the Cloud Tasks OIDC token. The task request contains only the POST method and target URL. The request
+also creates that task when the successful operation queues no email (verified account,
+cooldown, already-pending code, or rate-limited resend). This keeps the delivery kick work
+independent of whether the address belongs to an account. Failed validation or transaction
+paths create no task. A task creation failure is logged without address, code, token, or task
+body and does not change the API response; the worker's once-per-minute sweep delivers any
+outbox rows the kick missed. The synchronous kick has a fixed two-second timeout after commit,
+even when the client disconnects.
+
+In dev, both `AUTH_DELIVERY_TASKS_QUEUE` and `AUTH_DELIVERY_TASKS_URL` may be unset: requests
+use a no-op kicker and the local worker polls the outbox every five seconds. Outside dev, both
+settings are required; see the [backend environment table](../../backend/README.md#running-the-api).
 
 ### Try it locally
 

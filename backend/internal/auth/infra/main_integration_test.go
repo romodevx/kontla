@@ -147,10 +147,12 @@ func newStack(t *testing.T) *stack {
 		System: txm, Clock: clock.NewSystem(), Entropy: rand.Reader, Index: s.index,
 		Codes: codes, Legal: infra.NewLegalDocumentStore(), SignUps: signUps, Outbox: s.outbox,
 		Notices: ratelimit.NewEvery(time.Hour, 1, time.Now), Emails: signUpEmails, Logger: logger,
+		Kicker: usecase.NoopKicker{},
 	})
 	resend := usecase.NewResendVerification(usecase.ResendDeps{
 		System: txm, Clock: clock.NewSystem(), Entropy: rand.Reader, Index: s.index, Codes: codes,
 		SignUps: signUps, Outbox: s.outbox, Emails: signUpEmails, Logger: logger,
+		Kicker: usecase.NoopKicker{},
 	})
 	s.register = delivering[usecase.RegisterInput]{execute: register.Execute, deliver: s.delivery.Run}
 	s.resend = delivering[string]{execute: resend.Execute, deliver: s.delivery.Run}

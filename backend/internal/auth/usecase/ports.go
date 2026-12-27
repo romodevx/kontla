@@ -298,6 +298,18 @@ type RateLimiter interface {
 	Take(ctx context.Context, key string) (allowed bool, retryAfter time.Duration, err error)
 }
 
+// DeliveryKicker asks the asynchronous email worker to check the outbox.
+// Implementations keep delivery failures out of the request result.
+type DeliveryKicker interface {
+	Kick(ctx context.Context)
+}
+
+// NoopKicker leaves delivery to the worker's periodic sweep (local dev).
+type NoopKicker struct{}
+
+// Kick implements DeliveryKicker.
+func (NoopKicker) Kick(context.Context) {}
+
 // ResettableLimiter is a RateLimiter whose budget can be refilled: login
 // counts failures only, so a success refills the account's budget.
 type ResettableLimiter interface {
