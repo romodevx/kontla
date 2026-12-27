@@ -35,6 +35,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Worker on demand (CT, ADR-0021): the worker runs as a private Cloud Run service that scales to
+  zero (`WORKER_MODE=http`, `POST /jobs/{name}` under a per-job lock; poll mode stays for local dev).
+  Register and resend always queue one Cloud Task after commit so the sign-up code arrives in about a
+  second without a timing oracle; Cloud Scheduler runs the other jobs and sweeps the outbox every
+  minute (Tasks/Scheduler in `us-south1`, no personal data). Launch sizing: prod `db-f1-micro` with
+  `max_connections=100`, API min 0. New API env `AUTH_DELIVERY_TASKS_QUEUE`/`AUTH_DELIVERY_TASKS_URL`.
 - The repository is `romodevx/kontla`, and the remaining technical names follow it before launch
   (ADR-0020 amendment): HMAC/derivation labels `kontla/…`, bearer challenge
   `Bearer realm="kontla"` (OpenAPI const), access-token issuer/audience `kontla`/`kontla-api`,
