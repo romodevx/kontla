@@ -37,6 +37,12 @@ func LoadWorker(ctx context.Context, lookup Lookup, secrets SecretSource) (Worke
 	if cfg.Mode, err = parseWorkerMode(lookup); err != nil {
 		errs = append(errs, err)
 	}
+	if cfg.Mode == WorkerModeHTTP {
+		service, _ := lookup("K_SERVICE")
+		if cfg.Env != EnvDev && service == "" {
+			errs = append(errs, errors.New("WORKER_MODE=http requires Cloud Run (K_SERVICE) or APP_ENV=dev"))
+		}
+	}
 	if cfg.DatabaseURL, err = secrets.Secret(ctx, secretDatabase); err != nil {
 		errs = append(errs, fmt.Errorf("secret %s: %w", secretDatabase, err))
 	} else if cfg.Env != "" {

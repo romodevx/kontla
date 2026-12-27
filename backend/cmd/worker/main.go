@@ -55,11 +55,14 @@ import (
 const roleCheckTimeout = 10 * time.Second
 
 const (
-	defaultWorkerPort       = 8080
-	minimumWorkerPort       = 1
-	maximumWorkerPort       = 65535
-	workerShutdownTimeout   = 10 * time.Second
-	workerReadHeaderTimeout = 5 * time.Second
+	defaultWorkerPort        = 8080
+	minimumWorkerPort        = 1
+	maximumWorkerPort        = 65535
+	workerShutdownTimeout    = 10 * time.Second
+	workerReadHeaderTimeout  = 5 * time.Second
+	workerReadTimeout        = 10 * time.Second
+	workerIdleTimeout        = 60 * time.Second
+	workerWriteTimeoutMargin = 60 * time.Second
 )
 
 func main() {
@@ -127,7 +130,7 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 		if err != nil {
 			return err
 		}
-		listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+		listener, err := net.Listen("tcp", workerListenAddress(cfg.Env, port))
 		if err != nil {
 			return fmt.Errorf("worker HTTP listen: %w", err)
 		}
@@ -144,12 +147,24 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 	return runner.Run(ctx)
 }
 
+func workerListenAddress(env config.Environment, port int) string {
+	host := ""
+	if env == config.EnvDev {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 func runHTTPMode(ctx context.Context, listener net.Listener, registry *worker.Registry, locker worker.Locker, logger *slog.Logger) error {
 	handler, err := worker.NewOneShotHandler(registry, locker, logger)
 	if err != nil {
 		return err
 	}
-	return serveHTTP(ctx, listener, handler)
+	return serveHTTP(ctx, listener, handler, httpWriteTimeout(registry))
+}
+
+func httpWriteTimeout(registry *worker.Registry) time.Duration {
+	return registry.MaxTimeout() + workerWriteTimeoutMargin
 }
 
 func workerPort(lookup config.Lookup) (int, error) {
@@ -164,10 +179,13 @@ func workerPort(lookup config.Lookup) (int, error) {
 	return port, nil
 }
 
-func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
+func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler, writeTimeout time.Duration) error {
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: workerReadHeaderTimeout,
+		ReadTimeout:       workerReadTimeout,
+		IdleTimeout:       workerIdleTimeout,
+		WriteTimeout:      writeTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	shutdownCtx, stopShutdown := context.WithCancel(context.Background())
@@ -315,7 +333,12 @@ func newRunner(pool *sql.DB, reg *worker.Registry, logger *slog.Logger, opts ...
 	if err != nil {
 		return nil, err
 	}
-	return worker.NewRunner(reg, elector, append([]worker.Option{worker.WithLogger(logger)}, opts...)...)
+	locker, err := pgdb.NewAdvisoryJobLocker(pool)
+	if err != nil {
+		return nil, err
+	}
+	base := []worker.Option{worker.WithLogger(logger), worker.WithJobLocker(locker)}
+	return worker.NewRunner(reg, elector, append(base, opts...)...)
 }
 
 // guardRuntimeRole refuses to run, outside dev, unless the pool is logged in

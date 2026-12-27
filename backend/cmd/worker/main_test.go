@@ -49,6 +49,11 @@ func TestWorkerPort_defaultsAndValidates(t *testing.T) {
 	require.ErrorContains(t, err, "PORT")
 }
 
+func TestWorkerListenAddressBindsDevOnlyToLoopback(t *testing.T) {
+	assert.Equal(t, "127.0.0.1:8080", workerListenAddress(config.EnvDev, 8080))
+	assert.Equal(t, ":8080", workerListenAddress(config.EnvStaging, 8080))
+}
+
 func TestServeHTTP_startsOnListenerAndShutsDown(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -75,6 +80,29 @@ func TestServeHTTP_startsOnListenerAndShutsDown(t *testing.T) {
 		t.Fatal("HTTP server did not shut down")
 	}
 }
+
+func TestHTTPWriteTimeoutUsesLongestRegisteredJob(t *testing.T) {
+	var registry worker.Registry
+	require.NoError(t, registry.Register(longerHTTPTestJob{}, 3*time.Minute))
+	require.NoError(t, registry.Register(longHTTPTestJob{}, 7*time.Minute))
+
+	assert.Equal(t, 7*time.Minute+workerWriteTimeoutMargin, httpWriteTimeout(&registry))
+	assert.GreaterOrEqual(t, workerReadHeaderTimeout, time.Second)
+	assert.GreaterOrEqual(t, workerReadTimeout, time.Second)
+	assert.GreaterOrEqual(t, workerIdleTimeout, time.Second)
+}
+
+type longHTTPTestJob struct{}
+
+func (longHTTPTestJob) Name() string              { return "long_example" }
+func (longHTTPTestJob) Interval() time.Duration   { return 10 * time.Minute }
+func (longHTTPTestJob) Run(context.Context) error { return nil }
+
+type longerHTTPTestJob struct{}
+
+func (longerHTTPTestJob) Name() string              { return "longer_example" }
+func (longerHTTPTestJob) Interval() time.Duration   { return 5 * time.Minute }
+func (longerHTTPTestJob) Run(context.Context) error { return nil }
 
 type httpTestJob struct{}
 

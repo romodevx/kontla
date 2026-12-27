@@ -72,19 +72,30 @@ func (h *OneShotHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if r.ContentLength > 0 || len(r.TransferEncoding) > 0 {
+		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+		return
+	}
+	r.Body = http.NoBody
 	h.run(w, r, job, timeout)
 }
 
 func (h *OneShotHandler) run(w http.ResponseWriter, r *http.Request, job Job, timeout time.Duration) {
 	started := time.Now()
+	trigger := requestTrigger(r)
 	unlock, locked, err := h.locker.TryLock(r.Context(), job.Name())
 	if err != nil {
-		h.logOutcome(r.Context(), job.Name(), time.Since(started), err, nil)
+		h.logOutcome(r.Context(), job.Name(), time.Since(started), err, nil, trigger)
 		h.writeResponse(w, http.StatusInternalServerError, job.Name(), "failed")
 		return
 	}
 	if !locked {
-		h.logger.InfoContext(r.Context(), "job skipped: lock held", slog.String("job", job.Name()), slog.Duration("duration", time.Since(started)))
+		h.logger.InfoContext(r.Context(), "job skipped: lock held",
+			slog.String("job", job.Name()),
+			slog.String("outcome", "skipped"),
+			slog.Int64("duration_ms", time.Since(started).Milliseconds()),
+			slog.String("trigger", trigger),
+		)
 		h.writeResponse(w, http.StatusOK, job.Name(), "skipped")
 		return
 	}
@@ -95,7 +106,7 @@ func (h *OneShotHandler) run(w http.ResponseWriter, r *http.Request, job Job, ti
 	defer cancel()
 	err = runRecovering(runCtx, job)
 	took := time.Since(started)
-	h.logOutcome(r.Context(), job.Name(), took, err, runCtx.Err())
+	h.logOutcome(r.Context(), job.Name(), took, err, runCtx.Err(), trigger)
 	if err != nil {
 		h.writeResponse(w, http.StatusInternalServerError, job.Name(), "failed")
 		return
@@ -103,8 +114,17 @@ func (h *OneShotHandler) run(w http.ResponseWriter, r *http.Request, job Job, ti
 	h.writeResponse(w, http.StatusOK, job.Name(), "ran")
 }
 
-func (h *OneShotHandler) logOutcome(ctx context.Context, name string, took time.Duration, err, ctxErr error) {
-	attrs := []any{slog.String("job", name), slog.Duration("duration", took)}
+func (h *OneShotHandler) logOutcome(ctx context.Context, name string, took time.Duration, err, ctxErr error, trigger string) {
+	outcome := "ran"
+	if err != nil {
+		outcome = "failed"
+	}
+	attrs := []any{
+		slog.String("job", name),
+		slog.String("outcome", outcome),
+		slog.Int64("duration_ms", took.Milliseconds()),
+		slog.String("trigger", trigger),
+	}
 	switch {
 	case err == nil:
 		h.logger.InfoContext(ctx, "job finished", attrs...)
@@ -117,6 +137,16 @@ func (h *OneShotHandler) logOutcome(ctx context.Context, name string, took time.
 	default:
 		h.logger.ErrorContext(ctx, "job failed", append(attrs, slog.Any("error", err))...)
 	}
+}
+
+func requestTrigger(r *http.Request) string {
+	if r.Header.Get("X-CloudTasks-QueueName") != "" || r.Header.Get("X-CloudTasks-TaskName") != "" {
+		return "task"
+	}
+	if r.Header.Get("X-CloudScheduler-JobName") != "" {
+		return "scheduler"
+	}
+	return "unknown"
 }
 
 func (h *OneShotHandler) writeResponse(w http.ResponseWriter, status int, name, outcome string) {

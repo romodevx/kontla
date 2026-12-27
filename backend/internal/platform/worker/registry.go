@@ -95,6 +95,17 @@ func (r *Registry) Names() []string {
 	return names
 }
 
+// MaxTimeout returns the longest registered run timeout, or zero for an empty registry.
+func (r *Registry) MaxTimeout() time.Duration {
+	var longest time.Duration
+	for _, e := range r.entries {
+		if e.timeout > longest {
+			longest = e.timeout
+		}
+	}
+	return longest
+}
+
 // Lookup returns the registered job and its run timeout.
 func (r *Registry) Lookup(name string) (Job, time.Duration, bool) {
 	for _, e := range r.entries {
