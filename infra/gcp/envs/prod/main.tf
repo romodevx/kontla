@@ -60,6 +60,8 @@ module "app" {
   api_max_instances    = var.api_max_instances
   worker_max_instances = var.worker_max_instances
   fcm_project_id       = var.fcm_project_id
+  email_from           = var.email_from
+  email_domain         = var.email_domain
   db_server_ca_cert    = module.database.server_ca_cert
   labels               = local.labels
 

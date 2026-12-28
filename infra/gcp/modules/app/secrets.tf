@@ -33,6 +33,8 @@ locals {
     # exist so the owner can add a version before enabling; the env var is injected only
     # when ai_enabled, because Cloud Run refuses a revision whose secret has no version.
     "anthropic-api-key" = { env = "ANTHROPIC_API_KEY", consumers = ["api"] }
+    # Resend is called only by the auth email worker, never by the API.
+    "resend-api-key" = { env = "RESEND_API_KEY", consumers = ["worker"] }
 
     # RevenueCat and the restricted kt_webhook connection are referenced only after the
     # subscriptions owner supplies values and enables the module's infrastructure wiring.
