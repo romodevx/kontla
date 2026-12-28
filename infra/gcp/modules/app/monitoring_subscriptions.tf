@@ -297,7 +297,7 @@ resource "google_monitoring_alert_policy" "subscription_worker_absent" {
   conditions {
     display_name = "no subscriptions_reconcile_heartbeat for 15 min"
     condition_absent {
-      filter   = "metric.type=\"logging.googleapis.com/user/${var.name_prefix}-subscriptions-reconcile_heartbeat\""
+      filter   = "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/${var.name_prefix}-subscriptions-reconcile_heartbeat\""
       duration = "900s"
       aggregations {
         alignment_period     = "300s"

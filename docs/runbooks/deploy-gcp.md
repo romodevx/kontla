@@ -262,7 +262,9 @@ Terraform creates these alerts using the configured `alert_notification_channels
 - One Cloud Scheduler `ERROR` log alert per job.
 - Freshness based on the worker's structured `job=<name>, outcome="ran"` line: auth email
   delivery after 10 minutes, key reseal after 45 minutes, records purge after 3 hours,
-  RevenueCat events purge after 26 hours, reminders after 20 minutes, and
+  RevenueCat events purge after 23.5 hours (the Cloud Monitoring maximum; the job runs at
+  03:30 and 15:30, so the alert fires after two missed runs in a row), reminders after
+  20 minutes, and
   `subscriptions_reconcile` after 20 minutes when subscriptions are enabled. A Scheduler
   `SUCCESS` can mean the worker returned `skipped`, so it does not satisfy freshness.
 - Cloud Tasks queue depth above 10 for ten minutes and any failed dispatch attempt.

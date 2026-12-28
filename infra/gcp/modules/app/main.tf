@@ -401,11 +401,11 @@ resource "google_cloud_tasks_queue_iam_member" "api_enqueuer" {
 locals {
   scheduled_jobs = var.create_workloads ? merge({
     # Timeouts mirror the registered Go jobs; attempt deadlines add a 30s margin.
-    auth_email_delivery     = { schedule = "* * * * *", timeout = "5s", attempt_deadline = "60s" }       # auth/usecase.DeliveryRunTimeout
-    reminders               = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" }  # worker remindersTimeout
-    key_reseal              = { schedule = "*/15 * * * *", timeout = "600s", attempt_deadline = "630s" } # keyrotation.RunTimeout
-    records_purge           = { schedule = "0 * * * *", timeout = "600s", attempt_deadline = "630s" }    # worker recordsPurgeTimeout
-    revenuecat_events_purge = { schedule = "30 3 * * *", timeout = "600s", attempt_deadline = "630s" }   # worker subscriptionsPurgeTimeout
+    auth_email_delivery     = { schedule = "* * * * *", timeout = "5s", attempt_deadline = "60s" }        # auth/usecase.DeliveryRunTimeout
+    reminders               = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" }   # worker remindersTimeout
+    key_reseal              = { schedule = "*/15 * * * *", timeout = "600s", attempt_deadline = "630s" }  # keyrotation.RunTimeout
+    records_purge           = { schedule = "0 * * * *", timeout = "600s", attempt_deadline = "630s" }     # worker recordsPurgeTimeout
+    revenuecat_events_purge = { schedule = "30 3,15 * * *", timeout = "600s", attempt_deadline = "630s" } # worker subscriptionsPurgeTimeout
     }, var.subscriptions_enabled ? {
     subscriptions_reconcile = { schedule = "*/5 * * * *", timeout = "240s", attempt_deadline = "270s" } # worker subscriptionsReconcileTimeout
   } : {}) : {}

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Worker freshness alerts (CT): the absence conditions now restrict `resource.type` and sum across
+  revisions (Cloud Monitoring rejected them, and a deploy would have fired them), the RevenueCat
+  events purge runs twice a day so its window fits the 23h30m maximum, and the subscriptions
+  heartbeat alert gets the same filter fix. Owner acceptance of CT risks R1–R4 recorded.
+
 ### Added
 
 - Landing page (LP-1): static Kontla page in `landing/` for Firebase Hosting, built from the owner's
