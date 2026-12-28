@@ -407,9 +407,10 @@ Setting it to anything else stops every deploy at once.
    verified (`gh attestation verify`, signer `deploy.yml`, source `refs/heads/dev`, source
    commit = the deployed SHA) →
    vulnerability scan gate (§6.1) → migrate job (`gcloud run jobs executions list --job kt-staging-migrate`)
-   → API revision with no traffic → `/healthz` smoke on its tag URL (`status: ok` requires
+   → API revision with no traffic → `/health` smoke on its tag URL (`status: ok` requires
    the database) → 100% traffic → worker service.
-3. Check: `curl -s <api_url>/healthz` → `{"database":"ok","status":"ok","version":"<sha>"}`;
+3. Check: `curl -s <api_url>/health` (not `/healthz`: Cloud Run's front end reserves some paths
+   ending in `z` and answers 404 itself; in-container probes still use `/healthz`) → `{"database":"ok","status":"ok","version":"<sha>"}`;
    worker logs show `worker started` and `leadership acquired`
    (`gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="kt-<env>-worker"' --limit 20 --project …`).
 4. Production, after staging has run that SHA and the release is on `main`. The

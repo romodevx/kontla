@@ -12,7 +12,7 @@ name: deploy
 # Order on every deploy: build + push + build-provenance attestation (staging only) ->
 # resolve the tag to digests and verify each attestation (signed by this workflow, from
 # dev) -> vulnerability scan gate (no CRITICAL; evidence kept 90 days) -> migrate job
-# (kt_owner) -> API revision with no traffic -> smoke /healthz on it -> shift 100% ->
+# (kt_owner) -> API revision with no traffic -> smoke /health on it (Cloud Run reserves /healthz externally) -> shift 100% ->
 # worker service. Everything deploys BY DIGEST (REL-09 F6). Production then
 # tags the images prod-<sha>, which the registry never cleans up (F10).
 # Migrations are expand/contract, so the running revision keeps working after them.
@@ -466,9 +466,9 @@ jobs:
           TAG_URL: ${{ steps.api.outputs.tag_url }}
         run: |
           for attempt in 1 2 3 4 5 6; do
-            body=$(curl -fsS --max-time 10 "$TAG_URL/healthz" || true)
+            body=$(curl -fsS --max-time 10 "$TAG_URL/health" || true)
             if [ "$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null)" = ok ]; then
-              echo "healthz ok: $body"; exit 0
+              echo "health ok: $body"; exit 0
             fi
             echo "attempt $attempt: ${body:-no answer}"; sleep 10
           done

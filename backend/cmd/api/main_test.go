@@ -284,16 +284,18 @@ func TestHealthz(t *testing.T) {
 			want: gen.HealthStatus{Status: gen.HealthStatusStatusDegraded, Database: gen.HealthStatusDatabaseUnreachable, Version: version}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req, rec := get(newTestHandler(t, testConfig(), tt.db), "/healthz")
+		for _, path := range []string{"/healthz", "/health"} {
+			t.Run(tt.name+" "+path, func(t *testing.T) {
+				req, rec := get(newTestHandler(t, testConfig(), tt.db), path)
 
-			require.Equal(t, http.StatusOK, rec.Code)
-			assert.NotEmpty(t, rec.Header().Get(middleware.RequestIDHeader))
-			conforms(t, req, rec)
-			var got gen.HealthStatus
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-			assert.Equal(t, tt.want, got)
-		})
+				require.Equal(t, http.StatusOK, rec.Code)
+				assert.NotEmpty(t, rec.Header().Get(middleware.RequestIDHeader))
+				conforms(t, req, rec)
+				var got gen.HealthStatus
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+				assert.Equal(t, tt.want, got)
+			})
+		}
 	}
 }
 

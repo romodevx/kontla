@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `GET /health` (HZ, contract 0.25.0): an alias of `/healthz` for callers outside Cloud Run, whose
+  front end reserves `/healthz` and answers 404 without reaching the service. The deploy smoke test
+  uses it; the first staging deploy failed on that 404 and kept traffic on the previous revision.
 - Worker freshness alerts (CT): the absence conditions now restrict `resource.type` and sum across
   revisions (Cloud Monitoring rejected them, and a deploy would have fired them), the RevenueCat
   events purge runs twice a day so its window fits the 23h30m maximum, and the subscriptions
