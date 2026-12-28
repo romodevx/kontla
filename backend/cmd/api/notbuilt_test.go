@@ -16,7 +16,7 @@ import (
 // builtOperations are the operations with a real handler. Building another
 // one means deleting its stub from notbuilt.go (the compiler insists) and
 // adding it here.
-var builtOperations = []string{"getHealth", "listEnabledFlags", "register", "resendVerification", "verifyEmail", "login",
+var builtOperations = []string{"getHealth", "getPublicHealth", "listEnabledFlags", "register", "resendVerification", "verifyEmail", "login",
 	"refreshSession", "logout", "getMe", "updateMe", "deleteMe", "listLegalDocuments",
 	"listRegimes", "listTaxpayers", "createTaxpayer", "getTaxpayer", "updateTaxpayer", "deleteTaxpayer",
 	"listEconomicActivities",

@@ -69,6 +69,7 @@ func TestEveryOperationDeclaresXModule(t *testing.T) {
 // codegen detail.
 var platformOperations = map[string]string{
 	"GET /healthz":  "getHealth",
+	"GET /health":   "getPublicHealth",
 	"GET /v1/flags": "listEnabledFlags",
 }
 
@@ -192,6 +193,7 @@ const (
 // accident of a missing or copied `security` block.
 var nonBearerOperations = map[string]string{
 	"getHealth":                securityPublic,
+	"getPublicHealth":          securityPublic,
 	"listEnabledFlags":         securityPublic,
 	"register":                 securityPublic,
 	"verifyEmail":              securityPublic,
