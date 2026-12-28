@@ -244,6 +244,8 @@ func TestContract_platformOperations(t *testing.T) {
 
 			rec := c.ServeOp(t, contracttest.Op("getHealth"), env.handler, env.request(http.MethodGet, "/healthz"))
 			assert.Equal(t, http.StatusOK, rec.Code)
+			rec = c.ServeOp(t, contracttest.Op("getPublicHealth"), env.handler, env.request(http.MethodGet, "/health"))
+			assert.Equal(t, http.StatusOK, rec.Code)
 
 			rec = c.ServeOp(t, contracttest.Op("listEnabledFlags"), env.handler, env.request(http.MethodGet, "/v1/flags"))
 			require.Equal(t, http.StatusOK, rec.Code)

@@ -1,4 +1,5 @@
-// Package health implements getHealth (GET /healthz), the platform's
+// Package health implements getHealth (GET /healthz) and its alias
+// getPublicHealth (GET /health), the platform's
 // liveness and readiness probe.
 //
 // Any answer at all is liveness: the operation always returns 200 while the
@@ -55,19 +56,31 @@ func New(db Pinger, version string, logger *slog.Logger, opts ...Option) *Handle
 
 // GetHealth implements the getHealth operation of gen.StrictServerInterface.
 func (h *Handler) GetHealth(ctx context.Context, _ gen.GetHealthRequestObject) (gen.GetHealthResponseObject, error) {
+	return gen.GetHealth200JSONResponse{Body: h.status(ctx)}, nil
+}
+
+// GetPublicHealth implements getPublicHealth (GET /health): the same answer as
+// getHealth on a path Cloud Run's front end does not reserve, for callers
+// outside the container such as the deploy smoke test.
+func (h *Handler) GetPublicHealth(ctx context.Context, _ gen.GetPublicHealthRequestObject) (gen.GetPublicHealthResponseObject, error) {
+	return gen.GetPublicHealth200JSONResponse{Body: h.status(ctx)}, nil
+}
+
+// status pings the database within pingTimeout and reports readiness.
+func (h *Handler) status(ctx context.Context) gen.HealthStatus {
 	ctx, cancel := context.WithTimeout(ctx, h.pingTimeout)
 	defer cancel()
 	if err := h.db.Ping(ctx); err != nil {
 		h.logger.WarnContext(ctx, "readiness: database ping failed", slog.Any("error", err))
-		return gen.GetHealth200JSONResponse{Body: gen.HealthStatus{
+		return gen.HealthStatus{
 			Status:   gen.HealthStatusStatusDegraded,
 			Database: gen.HealthStatusDatabaseUnreachable,
 			Version:  h.version,
-		}}, nil
+		}
 	}
-	return gen.GetHealth200JSONResponse{Body: gen.HealthStatus{
+	return gen.HealthStatus{
 		Status:   gen.HealthStatusStatusOk,
 		Database: gen.HealthStatusDatabaseOk,
 		Version:  h.version,
-	}}, nil
+	}
 }

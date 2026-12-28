@@ -43,6 +43,7 @@ var operationModules = map[string]string{
 	"getIncome":                  "module_incomes",       // GET /v1/taxpayers/{taxpayerId}/incomes/{incomeId}
 	"getIncomeDefaults":          "module_incomes",       // GET /v1/taxpayers/{taxpayerId}/incomes/defaults
 	"getMe":                      "module_auth",          // GET /v1/me
+	"getPublicHealth":            "platform",             // GET /health
 	"getReminderSettings":        "module_reminders",     // GET /v1/reminder-settings
 	"getSubscription":            "module_subscriptions", // GET /v1/subscription
 	"getTaxCalendar":             "module_reminders",     // GET /v1/tax-calendar
@@ -115,6 +116,7 @@ var routeModules = map[string]string{
 	"DELETE /v1/taxpayers/{taxpayerId}/personal-deductions/{deductionId}": "module_annual",    // deletePersonalDeduction
 	"DELETE /v1/taxpayers/{taxpayerId}/regimes/{regimeCode}":              "module_taxpayers", // archiveTaxpayerRegime
 	"DELETE /v1/taxpayers/{taxpayerId}/salary-statements/{statementId}":   "module_annual",    // deleteSalaryStatement
+	"GET /health":                    "platform",             // getPublicHealth
 	"GET /healthz":                   "platform",             // getHealth
 	"GET /v1/economic-activities":    "module_activity",      // listEconomicActivities
 	"GET /v1/flags":                  "platform",             // listEnabledFlags

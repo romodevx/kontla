@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kontla API
-  version: 0.24.0
+  version: 0.25.0
   summary: Monthly IVA and provisional ISR estimates for Mexican taxpayers.
   description: |
     Spec-first contract (single source of truth). Server stubs (oapi-codegen),
@@ -67,6 +67,30 @@ paths:
       operationId: getHealth
       x-frozen: sha256:c52fe40208663e106221cd0556cf7db0fad862ba18eeb38a767eb48e86969484
       summary: Liveness and readiness
+      x-module: platform
+      x-public: true
+      security: []
+      responses:
+        '200':
+          description: Service and database reachable.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+              example: { status: ok, database: ok, version: 0.1.0 }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /health:
+    get:
+      tags: [Platform]
+      operationId: getPublicHealth
+      summary: Liveness and readiness for callers outside Cloud Run
+      description: >-
+        Same answer as getHealth. Cloud Run's front end reserves some paths ending in `z`, so
+        an external GET /healthz never reaches the service; deploy smoke tests and uptime checks
+        use this path. In-container probes keep using /healthz.
       x-module: platform
       x-public: true
       security: []
