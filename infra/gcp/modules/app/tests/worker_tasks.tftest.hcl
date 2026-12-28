@@ -85,7 +85,7 @@ run "worker_jobs_and_api_wiring" {
     error_message = "Worker freshness alerts use the requested absence windows."
   }
   assert {
-    condition     = alltrue([for name, policy in google_monitoring_alert_policy.scheduler_freshness : strcontains(policy.conditions[0].condition_absent[0].filter, "resource.type=\"cloud_run_revision\"") && policy.conditions[0].condition_absent[0].aggregations[0].cross_series_reducer == "REDUCE_SUM" && tonumber(trimsuffix(policy.conditions[0].condition_absent[0].duration, "s")) <= 84600])
+    condition     = alltrue([for name, policy in google_monitoring_alert_policy.scheduler_freshness : strcontains(policy.conditions[0].condition_absent[0].filter, "resource.type=\"cloud_run_revision\"") && policy.conditions[0].condition_absent[0].aggregations[0].cross_series_reducer == "REDUCE_SUM" && policy.conditions[0].condition_absent[0].aggregations[0].per_series_aligner == "ALIGN_SUM" && tonumber(trimsuffix(policy.conditions[0].condition_absent[0].duration, "s")) <= 84600])
     error_message = "Freshness alerts restrict resource.type (API requirement), sum across revisions so a deploy does not fire them, and stay within the 23h30m absence limit."
   }
   assert {
