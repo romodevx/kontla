@@ -166,7 +166,7 @@ run "webhook_secrets_are_api_only_and_bindings_are_per_secret" {
   }
 
   assert {
-    condition     = length(google_monitoring_alert_policy.subscription_worker_absent) == 1 && strcontains(google_monitoring_alert_policy.subscription_worker_absent[0].conditions[0].condition_absent[0].filter, "subscriptions-reconcile_heartbeat")
+    condition     = length(google_monitoring_alert_policy.subscription_worker_absent) == 1 && strcontains(google_monitoring_alert_policy.subscription_worker_absent[0].conditions[0].condition_absent[0].filter, "subscriptions-reconcile_heartbeat") && strcontains(google_monitoring_alert_policy.subscription_worker_absent[0].conditions[0].condition_absent[0].filter, "resource.type=\"cloud_run_revision\"")
     error_message = "A dead worker must alert through the heartbeat's absence."
   }
 

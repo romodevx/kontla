@@ -10,8 +10,10 @@ locals {
     records_purge = {
       window = "10800s"
     }
+    # Cloud Monitoring caps an absence window at 23h30m, so this job runs twice a day
+    # (main.tf) and the window tolerates one missed run.
     revenuecat_events_purge = {
-      window = "93600s"
+      window = "84600s"
     }
     subscriptions_reconcile = {
       window = "1200s"
@@ -75,8 +77,15 @@ resource "google_monitoring_alert_policy" "scheduler_freshness" {
   conditions {
     display_name = "No ${each.key} ran outcome within its freshness window"
     condition_absent {
-      filter   = "metric.type=\"logging.googleapis.com/user/${each.value.name}\""
+      filter   = "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/${each.value.name}\""
       duration = local.worker_freshness_jobs[each.key].window
+      # One series per revision: sum them so a deploy that retires a revision does not
+      # read as an absent run.
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
     }
   }
 
