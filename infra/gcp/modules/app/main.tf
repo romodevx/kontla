@@ -64,7 +64,10 @@ locals {
   } : {}
 
   worker_env = merge(local.common_env, {
-    GOMEMLIMIT = var.worker_gomemlimit
+    GOMEMLIMIT     = var.worker_gomemlimit
+    EMAIL_PROVIDER = "resend"
+    EMAIL_FROM     = var.email_from
+    EMAIL_DOMAIN   = var.email_domain
   }, var.fcm_project_id == "" ? {} : { FCM_PROJECT_ID = var.fcm_project_id }, local.subscriptions_env)
 
   placeholder_image = "us-docker.pkg.dev/cloudrun/container/hello"

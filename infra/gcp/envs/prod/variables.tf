@@ -77,6 +77,18 @@ variable "create_workloads" {
   default     = false
 }
 
+variable "email_from" {
+  description = "Verified sender identity for auth email delivery through Resend."
+  type        = string
+  default     = "Kontla <no-reply@kontla.com>"
+}
+
+variable "email_domain" {
+  description = "Domain verified in Resend for auth email delivery."
+  type        = string
+  default     = "kontla.com"
+}
+
 variable "api_min_instances" {
   description = "Warm API instances; 0 minimizes launch cost, raise to 1 when cold-start latency requires it."
   type        = number

@@ -320,6 +320,7 @@ done
 | `auth-email-pepper`, `auth-code-key`, `auth-access-token-key`, `rfc-index-pepper` | same name, upper case | api |
 | `auth-email-key`, `auth-outbox-key`, `rfc-enc-key`, `push-token-enc-key`, `push-token-index-pepper` | same name, upper case | api and worker |
 | `anthropic-api-key` (optional, not random: an Anthropic Console key) | `ANTHROPIC_API_KEY`, injected only when `ai_enabled = true` | api (§10) |
+| `resend-api-key` (Resend API key with Sending access restricted to `kontla.com`) | `RESEND_API_KEY` | worker only |
 
 **Offline escrow (REL-09 F4), before the first deploy writes data.** If an encryption key
 is lost, every row it sealed is lost with it, and backups do not help. The secrets are
@@ -352,11 +353,74 @@ of the instance, mounted at `/secrets/db-ca/server-ca.pem` in all three workload
 `sslmode=verify-ca`. After a Cloud SQL server CA rotation, run `terraform apply` and then
 redeploy, before the old CA expires.
 
-Not declared, because no code reads them yet: an email provider key (OB2: the worker still
-uses the log sender, so **staging and prod cannot deliver sign-up codes** until a provider
-is chosen and wired) and `FCM_CREDENTIALS_JSON` (push uses the worker's own identity instead: set `fcm_project_id`
-and Terraform grants it `roles/firebasecloudmessaging.admin` on that project; see
-[reminders §2](reminders.md)).
+`FCM_CREDENTIALS_JSON` is not declared: push uses the worker's own identity instead. Set
+`fcm_project_id` and Terraform grants it `roles/firebasecloudmessaging.admin` on that
+project; see [reminders §2](reminders.md).
+
+### Email provider (Resend)
+
+> **Order on an environment that already runs workloads (staging today).** From story EM on,
+> the worker refuses to start outside `dev` without Resend, and Cloud Run refuses a revision
+> whose `kt-<env>-resend-api-key` has no version. So, per environment: (1) create only the
+> secret and its worker-only IAM with a targeted apply (a full apply would also roll the worker
+> onto the empty secret and fail):
+> `terraform apply -target='module.app.google_secret_manager_secret.this["resend-api-key"]' -target='module.app.google_secret_manager_secret_iam_member.accessor["resend-api-key/worker"]'`;
+> (2) add the key version (step 5 below), then run the full plan/apply;
+> (3) only then merge the release that carries EM to `dev` (staging) or `main` (production) and
+> deploy the worker. Never merge or deploy EM before step 2 on that environment.
+
+Complete these steps independently for staging and production. The worker is the only
+service that receives `RESEND_API_KEY`; `EMAIL_PROVIDER=resend`, `EMAIL_FROM` and
+`EMAIL_DOMAIN` are plain worker environment settings. The secret value never belongs in
+Terraform variables, state, shell history, logs or chat.
+
+1. Create the Resend account/team for Kontla and add `kontla.com` as a sending domain.
+2. Add the DNS records Resend displays for the domain: its SPF record/include, DKIM
+   CNAME or TXT records, and a DMARC TXT record such as
+   `v=DMARC1; p=quarantine; rua=mailto:dmarc@kontla.com`. Keep the `rua` mailbox monitored.
+   After two clean weeks of DMARC reports, change `p=quarantine` to `p=reject`.
+3. Verify DNS before enabling auth email. Query the exact record names and values shown by
+   Resend (the DKIM selector is account-specific):
+
+   ```sh
+   dig +short TXT kontla.com                         # SPF and DMARC TXT values
+   dig +short TXT _dmarc.kontla.com                  # DMARC policy and rua
+   dig +short CNAME <selector>._domainkey.kontla.com # for each DKIM CNAME Resend shows
+   dig +short TXT <selector>._domainkey.kontla.com   # for each DKIM TXT Resend shows
+   ```
+
+   Record the date and results: SPF includes Resend, every displayed DKIM record resolves
+   to the expected target/value, and DMARC has the expected `rua` and `p=quarantine`
+   (later `p=reject`). Do not tick auth P-1 until these checks pass.
+4. Disable open and click tracking for the domain. In Resend, create a separate API key
+   for this environment with **Sending access** restricted to **`kontla.com`**. Confirm
+   the restriction and tracking settings in the Resend dashboard; never grant full access.
+5. Add the key to this environment's Secret Manager secret using a hidden terminal prompt.
+   The value is read silently, passed directly to `gcloud`, then removed from the shell
+   variable. Do not paste it into a command argument or save it in a file:
+
+   ```sh
+   read -s -r -p 'Resend sending key: ' RESEND_API_KEY; printf '\n'; printf '%s' "$RESEND_API_KEY" | gcloud secrets versions add "kt-<env>-resend-api-key" --data-file=- --project "<project-id>"; unset RESEND_API_KEY
+   ```
+
+6. Confirm `terraform output secret_ids` includes `kt-<env>-resend-api-key` and that it
+   has a version. Deploy the worker so Cloud Run resolves the new version. Then send a
+   staging auth email and confirm delivery, SPF/DKIM/DMARC alignment and that no address,
+   code or key appears in worker logs.
+7. Rotate every 90 days and immediately on suspected exposure: create a replacement
+   restricted sending key in Resend, add it as a new Secret Manager version, deploy the
+   worker, confirm delivery, then revoke the old key in Resend. Record the date and
+   environment, never the value. Revoke immediately if compromise is suspected.
+8. Before launch, move to a paid plan or confirm the current free-tier daily cap is enough;
+   the free tier is 3,000 emails/month plus a daily cap. Configure a Resend usage alert at
+   80% of the applicable quota for each environment/team and review usage and sending
+   anomalies weekly. Keep bounce and complaint suppression enabled.
+
+The worker alerts on `email_provider_auth_failed` (ERROR, any occurrence),
+`email_provider_rate_limited` (WARN, at most one notification per hour), and a delivery
+summary with `dropped > 0` (ERROR, 15-minute metric window). Auth failures usually mean a
+revoked or misconfigured sending key; investigate without copying secret values into logs
+or tickets.
 
 ## 5. GitHub: environments, variables, switch
 

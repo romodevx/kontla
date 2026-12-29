@@ -54,6 +54,18 @@ variable "create_workloads" {
   default     = false
 }
 
+variable "email_from" {
+  description = "Verified sender identity for auth email delivery through Resend."
+  type        = string
+  default     = "Kontla <no-reply@kontla.com>"
+}
+
+variable "email_domain" {
+  description = "Domain verified in Resend for auth email delivery."
+  type        = string
+  default     = "kontla.com"
+}
+
 variable "fcm_project_id" {
   description = "Firebase project for push reminders; empty disables push."
   type        = string
