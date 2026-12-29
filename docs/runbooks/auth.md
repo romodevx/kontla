@@ -229,9 +229,10 @@ verified by whoever flips the flag and recorded in the deploy PR. Source:
 - [ ] **P-1 Real email provider, asynchronous.** The outbox is in place (migration
       `20261023100000_auth_email_outbox`, §7): register and resend only queue the email and the
       worker's `auth_email_delivery` job sends it, so the request path never waits on the
-      provider and its answer never changes when the provider fails. Still open: the provider
-      adapter behind `EmailSender` (owner decision OB2), a worker running in the environment,
-      and a re-run of the register/resend timing probe against staging (medians within noise).
+      provider and its answer never changes when the provider fails. Complete the Resend
+      domain, DNS, tracking, restricted-key, quota and staging delivery checks in
+      [deploy-gcp.md §4, Email provider (Resend)](deploy-gcp.md#email-provider-resend), then
+      rerun the register/resend timing probe against staging (medians within noise).
 - [ ] **P-2 `kt_auth_definer` exists** (§5) before the M1 migrations run, and
       `check-runtime-role.sql` passes for `kt_app`.
 - [ ] **P-3 `APP_ENV` is not `dev`** (in `dev` the verification codes are logged), and

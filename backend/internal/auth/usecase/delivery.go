@@ -120,8 +120,12 @@ func (j *EmailDeliveryJob) Run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("auth email delivery: claim: %w", err)
 		}
-		if err := j.deliverBatch(ctx, batch, &counts); err != nil {
+		stop, err := j.deliverBatch(ctx, batch, &counts)
+		if err != nil {
 			return err
+		}
+		if stop {
+			return nil
 		}
 		if len(batch) < j.deps.BatchSize {
 			return nil
@@ -140,39 +144,60 @@ func (j *EmailDeliveryJob) claim(ctx context.Context) ([]ClaimedEmail, error) {
 	return batch, err
 }
 
-// deliverBatch sends and settles each email of batch. It stops sending when
-// ctx ends; the unsent ones are retried when their lease ends.
-func (j *EmailDeliveryJob) deliverBatch(ctx context.Context, batch []ClaimedEmail, counts *deliveryTally) error {
+// deliverBatch sends and settles each email of batch. It stops on context
+// cancellation or provider throttling; unsent claims remain leased for retry.
+func (j *EmailDeliveryJob) deliverBatch(ctx context.Context, batch []ClaimedEmail, counts *deliveryTally) (bool, error) {
 	var errs []error
+	stopRun := false
 	for _, email := range batch {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
 		}
-		if err := j.deliver(ctx, email, counts); err != nil {
+		stop, err := j.deliver(ctx, email, counts)
+		if err != nil {
 			errs = append(errs, err)
 		}
+		if stop {
+			stopRun = true
+			break
+		}
 	}
-	return errors.Join(errs...)
+	return stopRun, errors.Join(errs...)
 }
 
 // deliver sends one email and records the outcome.
-func (j *EmailDeliveryJob) deliver(ctx context.Context, email ClaimedEmail, counts *deliveryTally) error {
+func (j *EmailDeliveryJob) deliver(ctx context.Context, email ClaimedEmail, counts *deliveryTally) (bool, error) {
 	if email.Unreadable {
 		j.deps.Logger.ErrorContext(ctx, "auth email dropped: unreadable payload", slog.String("job", deliveryJobName))
 		counts.dropped++
-		return j.settle(ctx, email, j.deps.Queue.Finish, counts)
+		return false, j.settle(ctx, email, j.deps.Queue.Finish, counts)
 	}
-	sendErr := j.send(ctx, email.Email)
+	sendErr := j.send(ctx, email)
 	switch {
 	case sendErr == nil:
 		counts.delivered++
-		return j.settle(ctx, email, j.deps.Queue.Finish, counts)
+		return false, j.settle(ctx, email, j.deps.Queue.Finish, counts)
+	case errors.Is(sendErr, ErrEmailPermanent):
+		j.deps.Logger.WarnContext(ctx, "auth email dropped: provider rejected",
+			slog.String("job", deliveryJobName), slog.Int("attempt", email.Attempt), slog.Any("error", sendErr))
+		counts.dropped++
+		return false, j.settle(ctx, email, j.deps.Queue.Finish, counts)
 	case email.Attempt >= MaxDeliveryAttempts:
 		j.deps.Logger.WarnContext(ctx, "auth email dropped: attempts exhausted",
 			slog.String("job", deliveryJobName), slog.Int("attempt", email.Attempt), slog.Any("error", sendErr))
 		counts.dropped++
-		return j.settle(ctx, email, j.deps.Queue.Finish, counts)
+		stop := hasRetryAfter(sendErr) || errors.Is(sendErr, ErrEmailRetryableStopRun)
+		return stop, j.settle(ctx, email, j.deps.Queue.Finish, counts)
+	case hasRetryAfter(sendErr):
+		j.deps.Logger.WarnContext(ctx, "auth email not sent: provider rate limited",
+			slog.String("job", deliveryJobName), slog.Int("attempt", email.Attempt), slog.Any("error", sendErr))
+		counts.retried++
+		delay := max(retryAfter(sendErr), DeliveryBackoff(email.Attempt), DeliveryInterval)
+		retry := func(ctx context.Context, id, claim string) (bool, error) {
+			return j.deps.Queue.Retry(ctx, id, claim, delay)
+		}
+		return true, j.settle(ctx, email, retry, counts)
 	default:
 		j.deps.Logger.WarnContext(ctx, "auth email not sent: will retry",
 			slog.String("job", deliveryJobName), slog.Int("attempt", email.Attempt), slog.Any("error", sendErr))
@@ -180,18 +205,30 @@ func (j *EmailDeliveryJob) deliver(ctx context.Context, email ClaimedEmail, coun
 		retry := func(ctx context.Context, id, claim string) (bool, error) {
 			return j.deps.Queue.Retry(ctx, id, claim, DeliveryBackoff(email.Attempt))
 		}
-		return j.settle(ctx, email, retry, counts)
+		return errors.Is(sendErr, ErrEmailRetryableStopRun), j.settle(ctx, email, retry, counts)
 	}
+}
+
+type retryAfterError interface{ RetryAfter() time.Duration }
+
+func hasRetryAfter(err error) bool { var limited retryAfterError; return errors.As(err, &limited) }
+func retryAfter(err error) time.Duration {
+	var limited retryAfterError
+	if errors.As(err, &limited) {
+		return limited.RetryAfter()
+	}
+	return firstRetryDelay
 }
 
 // send dispatches on the kind. EmailSender implementations never put the
 // address or the code in their errors.
-func (j *EmailDeliveryJob) send(ctx context.Context, email OutboundEmail) error {
+func (j *EmailDeliveryJob) send(ctx context.Context, claimed ClaimedEmail) error {
+	email := claimed.Email
 	switch email.Kind {
 	case EmailVerificationCode:
-		return j.deps.Sender.SendVerificationCode(ctx, email.To, email.Code)
+		return j.deps.Sender.SendVerificationCode(ctx, claimed.ID, email.To, email.Code)
 	case EmailSignUpAttemptNotice:
-		return j.deps.Sender.SendSignUpAttemptNotice(ctx, email.To)
+		return j.deps.Sender.SendSignUpAttemptNotice(ctx, claimed.ID, email.To)
 	default:
 		return fmt.Errorf("unknown email kind %d", email.Kind)
 	}

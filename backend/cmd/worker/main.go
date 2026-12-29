@@ -39,6 +39,7 @@ import (
 	"github.com/romodevx/kontla/backend/cmd/internal/sealing"
 	subscriptionscore "github.com/romodevx/kontla/backend/cmd/internal/subscriptions"
 	authinfra "github.com/romodevx/kontla/backend/internal/auth/infra"
+	resendinfra "github.com/romodevx/kontla/backend/internal/auth/infra/resend"
 	authusecase "github.com/romodevx/kontla/backend/internal/auth/usecase"
 	keyrotation "github.com/romodevx/kontla/backend/internal/keyrotation/usecase"
 	"github.com/romodevx/kontla/backend/internal/platform/clock"
@@ -92,6 +93,10 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	emailProvider, err := config.LoadEmailProvider(ctx, lookup, config.NewEnvSecrets(lookup))
+	if err != nil {
+		return err
+	}
 	resealKeys, err := config.LoadResealKeys(ctx, lookup, config.NewEnvSecrets(lookup), keys, outbox)
 	if err != nil {
 		return err
@@ -119,7 +124,7 @@ func run(ctx context.Context, lookup config.Lookup, logOut io.Writer) error {
 		defer closeDatabase(subscriptionPool, logger)
 	}
 	reg, err := newRegistry(jobWiring{
-		pool: pool, logger: logger, push: push, reminderKeys: keys, outbox: outbox, resealKeys: resealKeys,
+		pool: pool, logger: logger, push: push, reminderKeys: keys, outbox: outbox, email: emailProvider, resealKeys: resealKeys,
 		env: cfg.Env, now: clock.NewSystem(), subscriptions: cfg.Subscriptions, subscriptionPool: subscriptionPool,
 	})
 	if err != nil {
@@ -232,6 +237,8 @@ type jobWiring struct {
 	reminderKeys config.Reminders
 	// outbox is the key the API seals the queued auth emails with.
 	outbox config.AuthOutbox
+	// email selects the provider used only by this worker.
+	email config.EmailProvider
 	// resealKeys are the RFC and email keys, given to the worker only for a
 	// key rotation (ADR-0012); zero ones are not re-sealed.
 	resealKeys config.ResealKeys
@@ -324,8 +331,20 @@ func newEmailDeliveryJob(units *pgdb.TxManager, w jobWiring) (*authusecase.Email
 	if err != nil {
 		return nil, fmt.Errorf("auth email delivery: outbox keyring: %w", err)
 	}
+	var sender authusecase.EmailSender
+	switch w.email.Provider {
+	case "log":
+		sender = authinfra.NewLogSender(w.logger, w.env)
+	case "resend":
+		sender, err = resendinfra.New(w.email.APIKey, w.email.From, w.logger)
+		if err != nil {
+			return nil, fmt.Errorf("auth email delivery: configure Resend sender: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("auth email delivery: unknown email provider")
+	}
 	return authusecase.NewEmailDeliveryJob(authusecase.DeliveryDeps{
-		System: units, Queue: authinfra.NewOutbox(keyring), Sender: authinfra.NewLogSender(w.logger, w.env),
+		System: units, Queue: authinfra.NewOutbox(keyring), Sender: sender,
 		Logger: w.logger, BatchSize: authusecase.DefaultDeliveryBatch, MaxBatches: authusecase.DefaultDeliveryBatches,
 	})
 }

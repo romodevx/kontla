@@ -22,6 +22,28 @@ variable "app_env" {
   }
 }
 
+variable "email_from" {
+  description = "EMAIL_FROM sender identity used by the Resend worker."
+  type        = string
+  default     = "Kontla <no-reply@kontla.com>"
+
+  validation {
+    condition     = !var.create_workloads || trimspace(var.email_from) != ""
+    error_message = "email_from must be non-empty when create_workloads is true."
+  }
+}
+
+variable "email_domain" {
+  description = "EMAIL_DOMAIN verified for sending through Resend."
+  type        = string
+  default     = "kontla.com"
+
+  validation {
+    condition     = !var.create_workloads || trimspace(var.email_domain) != ""
+    error_message = "email_domain must be non-empty when create_workloads is true."
+  }
+}
+
 variable "create_workloads" {
   description = "Create the Cloud Run api, worker and migrate job. False until every secret has a version (runbook §4)."
   type        = bool
