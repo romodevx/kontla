@@ -53,7 +53,7 @@ func TestWorkerJobs_remindersFollowTheFlagThePurgeAlwaysRuns(t *testing.T) {
 
 			jobs, err := newJobs(jobWiring{
 				pool: workerDB, logger: logging.New(&bytes.Buffer{}, nil), push: sender,
-				reminderKeys: keys, outbox: testOutboxKeys(t), env: config.EnvDev, now: reminderDay,
+				reminderKeys: keys, outbox: testOutboxKeys(t), email: config.EmailProvider{Provider: "log"}, env: config.EnvDev, now: reminderDay,
 			})
 			require.NoError(t, err)
 

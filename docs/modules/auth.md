@@ -75,6 +75,14 @@ sequenceDiagram
 
 ### Email delivery and timing
 
+#### Email provider
+
+The worker sends auth email through Resend when `EMAIL_PROVIDER=resend`; its API key is loaded
+only by the worker, and `EMAIL_FROM` must belong to the configured `EMAIL_DOMAIN`. The `log`
+provider is available only in `APP_ENV=dev`, where verification codes are logged for local
+development. Resend requests use the outbox row ID as a stable idempotency key, and the worker
+retries provider throttling according to `Retry-After` while stopping the current delivery run.
+
 Register and resend enqueue email content in the outbox inside their unit of work. After a
 successful commit, each request creates exactly one Cloud Task that POSTs to the configured
 worker's `/jobs/auth_email_delivery` endpoint. The queue enforces the target URL and supplies

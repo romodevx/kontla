@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- EM-1: worker-only Resend provider for auth email, with domain-validated configuration,
+  stable outbox idempotency keys, Spanish code and sign-up notice templates, and bounded
+  provider retries.
+
 - Landing page (LP-1): static Kontla page in `landing/` for Firebase Hosting, built from the owner's
   design canvas and logo (Cobalto palette plus coral and crema, light and dark mode, an interactive
   IVA/ISR teaching demo), with static checks in `scripts/landing_test.sh` and the `landing` CI workflow.

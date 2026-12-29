@@ -145,7 +145,7 @@ func TestKeyReseal_asWiredOverPostgres(t *testing.T) {
 	var logs bytes.Buffer
 	jobs, err := newJobs(jobWiring{
 		pool: workerDB, logger: logging.New(&logs, nil), push: remusecase.DisabledPushSender{},
-		reminderKeys: during, outbox: testOutboxKeys(t), env: config.EnvDev, now: reminderDay,
+		reminderKeys: during, outbox: testOutboxKeys(t), email: config.EmailProvider{Provider: "log"}, env: config.EnvDev, now: reminderDay,
 		resealKeys: config.ResealKeys{RFC: sealingKey(k.rfc), Email: sealingKey(k.email)},
 	})
 	require.NoError(t, err)

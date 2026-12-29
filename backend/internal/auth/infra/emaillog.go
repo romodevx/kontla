@@ -25,7 +25,7 @@ func NewLogSender(logger *slog.Logger, env config.Environment) *LogSender {
 }
 
 // SendVerificationCode implements usecase.EmailSender.
-func (s *LogSender) SendVerificationCode(ctx context.Context, to domain.Email, code domain.VerificationCode) error {
+func (s *LogSender) SendVerificationCode(ctx context.Context, _ string, to domain.Email, code domain.VerificationCode) error {
 	if !s.revealCodes {
 		s.logger.WarnContext(ctx, "verification email dropped: no email provider configured")
 		return nil
@@ -36,7 +36,7 @@ func (s *LogSender) SendVerificationCode(ctx context.Context, to domain.Email, c
 }
 
 // SendSignUpAttemptNotice implements usecase.EmailSender.
-func (s *LogSender) SendSignUpAttemptNotice(ctx context.Context, to domain.Email) error {
+func (s *LogSender) SendSignUpAttemptNotice(ctx context.Context, _ string, to domain.Email) error {
 	if !s.revealCodes {
 		s.logger.WarnContext(ctx, "sign-up attempt notice dropped: no email provider configured")
 		return nil
