@@ -141,6 +141,10 @@ func TestRun_outsideDevRefusesToStartWithAnUnverifiedRole(t *testing.T) {
 		"PUSH_TOKEN_ENC_KEY":      randomHex(t),
 		"PUSH_TOKEN_INDEX_PEPPER": randomHex(t),
 		"AUTH_OUTBOX_KEY":         randomHex(t),
+		"EMAIL_PROVIDER":          "resend",
+		"RESEND_API_KEY":          "re_" + randomHex(t),
+		"EMAIL_FROM":              "no-reply@kontla.com",
+		"EMAIL_DOMAIN":            "kontla.com",
 	}
 
 	err := run(t.Context(), lookupFrom(env), &bytes.Buffer{})
@@ -177,7 +181,7 @@ func testWiring(t *testing.T, keys config.Reminders) jobWiring {
 	t.Cleanup(func() { _ = pool.Close() })
 	return jobWiring{
 		pool: pool, logger: logging.New(&bytes.Buffer{}, nil), push: reminders.DisabledPushSender{},
-		reminderKeys: keys, outbox: testOutboxKeys(t), env: config.EnvDev,
+		reminderKeys: keys, outbox: testOutboxKeys(t), email: config.EmailProvider{Provider: "log"}, env: config.EnvDev,
 		now: clock.NewFixed(time.Date(2026, time.May, 14, 10, 5, 0, 0, clock.Location())),
 	}
 }

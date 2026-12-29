@@ -26,8 +26,8 @@ func sendAll(t *testing.T, env config.Environment) string {
 	t.Helper()
 	var buf bytes.Buffer
 	sender := infra.NewLogSender(logging.New(&buf, nil), env)
-	require.NoError(t, sender.SendVerificationCode(t.Context(), email(t), code(t, "482913")))
-	require.NoError(t, sender.SendSignUpAttemptNotice(t.Context(), email(t)))
+	require.NoError(t, sender.SendVerificationCode(t.Context(), "row", email(t), code(t, "482913")))
+	require.NoError(t, sender.SendSignUpAttemptNotice(t.Context(), "row-2", email(t)))
 	return buf.String()
 }
 

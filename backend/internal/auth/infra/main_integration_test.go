@@ -41,14 +41,14 @@ type inbox struct {
 
 func newInbox() *inbox { return &inbox{codes: map[string][]string{}, notices: map[string]int{}} }
 
-func (i *inbox) SendVerificationCode(_ context.Context, to domain.Email, code domain.VerificationCode) error {
+func (i *inbox) SendVerificationCode(_ context.Context, _ string, to domain.Email, code domain.VerificationCode) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.codes[to.String()] = append(i.codes[to.String()], code.Reveal())
 	return nil
 }
 
-func (i *inbox) SendSignUpAttemptNotice(_ context.Context, to domain.Email) error {
+func (i *inbox) SendSignUpAttemptNotice(_ context.Context, _ string, to domain.Email) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.notices[to.String()]++

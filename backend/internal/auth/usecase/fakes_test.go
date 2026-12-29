@@ -208,6 +208,7 @@ func (f *fakeSignUps) ClaimTrial(_ context.Context, emailHash []byte) (bool, err
 // sent is one email the fake sender accepted.
 type sent struct {
 	kind string // "code" or "notice"
+	id   string
 	to   string
 	code string
 }
@@ -231,12 +232,12 @@ func (f *fakeSender) record(s sent) error {
 	return f.err
 }
 
-func (f *fakeSender) SendVerificationCode(_ context.Context, to domain.Email, code domain.VerificationCode) error {
-	return f.record(sent{kind: "code", to: to.String(), code: code.Reveal()})
+func (f *fakeSender) SendVerificationCode(_ context.Context, id string, to domain.Email, code domain.VerificationCode) error {
+	return f.record(sent{kind: "code", id: id, to: to.String(), code: code.Reveal()})
 }
 
-func (f *fakeSender) SendSignUpAttemptNotice(_ context.Context, to domain.Email) error {
-	return f.record(sent{kind: "notice", to: to.String()})
+func (f *fakeSender) SendSignUpAttemptNotice(_ context.Context, id string, to domain.Email) error {
+	return f.record(sent{kind: "notice", id: id, to: to.String()})
 }
 
 // fakeLimiter admits limit events per key (a shared Postgres bucket in

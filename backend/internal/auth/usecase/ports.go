@@ -14,9 +14,19 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/romodevx/kontla/backend/internal/auth/domain"
+)
+
+var (
+	// ErrEmailPermanent marks a provider rejection that cannot succeed on retry.
+	ErrEmailPermanent = errors.New("auth: permanent email provider error")
+	// ErrEmailRetryable marks provider errors that may succeed on a later attempt.
+	ErrEmailRetryable = errors.New("auth: retryable email provider error")
+	// ErrEmailRetryableStopRun marks an outage or throttle that should end this run.
+	ErrEmailRetryableStopRun = errors.New("auth: email provider unavailable; stop delivery run")
 )
 
 // Policy values (MODULE-auth §2, ADR-0001 O6).
@@ -277,10 +287,10 @@ type AccessTokenVerifier interface {
 // only (requests queue them, EmailOutbox). Implementations never put the
 // address or the code in their errors.
 type EmailSender interface {
-	SendVerificationCode(ctx context.Context, to domain.Email, code domain.VerificationCode) error
+	SendVerificationCode(ctx context.Context, msgID string, to domain.Email, code domain.VerificationCode) error
 	// SendSignUpAttemptNotice tells an account owner that someone tried to
 	// register with their address (D3).
-	SendSignUpAttemptNotice(ctx context.Context, to domain.Email) error
+	SendSignUpAttemptNotice(ctx context.Context, msgID string, to domain.Email) error
 }
 
 // Throttle admits at most a configured number of events per key and window,

@@ -80,6 +80,28 @@ func TestResendVerification_anEmailOutOfBudgetIsSilent(t *testing.T) {
 	assert.Empty(t, outbox.queued)
 }
 
+func TestRegisterAndResend_shareOnePerAddressBudget(t *testing.T) {
+	register := newRegisterEnv(&fakeSignUps{startOutcome: usecase.CodeStarted}, currentDocs)
+	resendSignUps, resendOutbox, resendSystem := &fakeSignUps{resendOutcome: usecase.CodeResent}, &fakeOutbox{}, &fakeSystem{}
+	shared := register.emails
+	shared.limit = 5
+	resend := newLimitedResend(resendSignUps, resendOutbox, resendSystem, shared)
+
+	for range 3 {
+		require.NoError(t, register.uc.Execute(t.Context(), validRegistration()))
+	}
+	for range 3 {
+		require.NoError(t, resend.Execute(t.Context(), validEmail))
+	}
+
+	assert.Len(t, register.signUps.starts, 3)
+	assert.Len(t, resendSignUps.resends, 2, "the sixth combined request is denied")
+	assert.Len(t, shared.taken(), 6, "register and resend each use the same address key and limiter instance")
+	for _, key := range shared.taken() {
+		assert.Equal(t, hexOf(emailHashOf(normalEmail)), key)
+	}
+}
+
 func TestResendVerification_aLimiterThatCannotDecideFailsClosed(t *testing.T) {
 	signUps, outbox, system := &fakeSignUps{resendOutcome: usecase.CodeResent}, &fakeOutbox{}, &fakeSystem{}
 

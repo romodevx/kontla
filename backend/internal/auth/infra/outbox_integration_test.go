@@ -98,14 +98,14 @@ type countingInbox struct {
 	sends map[string]int
 }
 
-func (c *countingInbox) SendVerificationCode(_ context.Context, to domain.Email, _ domain.VerificationCode) error {
+func (c *countingInbox) SendVerificationCode(_ context.Context, _ string, to domain.Email, _ domain.VerificationCode) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sends[to.String()]++
 	return nil
 }
 
-func (c *countingInbox) SendSignUpAttemptNotice(_ context.Context, to domain.Email) error {
+func (c *countingInbox) SendSignUpAttemptNotice(_ context.Context, _ string, to domain.Email) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sends[to.String()]++

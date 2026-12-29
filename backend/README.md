@@ -69,6 +69,13 @@ reads `APP_ENV`, `LOG_LEVEL`, `WORKER_MODE` (`poll` by default) and the `DATABAS
 applies the same startup role check as the API (outside dev it refuses to start as an owner,
 SUPERUSER or BYPASSRLS role, or when the role cannot be verified).
 
+| Variable | Default | Meaning |
+|---|---|---|
+| `EMAIL_PROVIDER` | `log` in dev; required otherwise | Auth email sender: `log` (dev only) or `resend` |
+| `RESEND_API_KEY` | required for `resend` | Resend sending-only API key loaded by the worker; `cmd/api` does not read it |
+| `EMAIL_FROM` | required for `resend` | RFC 5322 sender address; its address domain must match `EMAIL_DOMAIN` |
+| `EMAIL_DOMAIN` | required for `resend` | Verified Resend sending domain |
+
 - **HTTP mode**: set `WORKER_MODE=http` to serve `GET /healthz` and `POST /jobs/{name}` on
   `PORT` (default 8080). Cloud Run IAM authenticates callers. Each request runs one registered
   job under its normal timeout and a per-job PostgreSQL advisory lock; a busy job returns

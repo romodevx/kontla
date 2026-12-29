@@ -83,8 +83,8 @@ func TestEmailDeliveryJob_deliversAndFinishesEachClaimedEmail(t *testing.T) {
 	require.NoError(t, e.job.Run(t.Context()))
 
 	assert.Equal(t, []sent{
-		{kind: "code", to: normalEmail, code: "482913"},
-		{kind: "notice", to: "luis@example.mx"},
+		{kind: "code", id: "a", to: normalEmail, code: "482913"},
+		{kind: "notice", id: "b", to: "luis@example.mx"},
 	}, e.sender.sent)
 	assert.Equal(t, []settled{
 		{op: "finish", id: "a", claim: "claim-a", inUnit: true},
@@ -92,6 +92,63 @@ func TestEmailDeliveryJob_deliversAndFinishesEachClaimedEmail(t *testing.T) {
 	}, e.queue.settled, "deleted on delivery, by the claim that holds it")
 	require.Len(t, e.queue.claims, 1, "a short batch ends the run")
 	assert.Equal(t, claimCall{limit: deliveryBatch, lease: usecase.DeliveryLease, inUnit: true}, e.queue.claims[0])
+}
+
+type fakeRateLimit struct{ delay time.Duration }
+
+func (e fakeRateLimit) Error() string             { return "provider rate limited" }
+func (e fakeRateLimit) RetryAfter() time.Duration { return e.delay }
+
+func TestEmailDeliveryJob_rateLimitStopsBatchAndUsesRetryAfter(t *testing.T) {
+	e := newDeliveryEnv(t, []usecase.ClaimedEmail{codeEmail(t, "a", 1), noticeEmail(t, "b")}, []usecase.ClaimedEmail{noticeEmail(t, "c")})
+	e.sender.err = fakeRateLimit{delay: 47 * time.Second}
+	require.NoError(t, e.job.Run(t.Context()))
+	assert.Len(t, e.sender.sent, 1, "first 429 ends the run")
+	assert.Equal(t, []settled{{op: "retry", id: "a", claim: "claim-a", delay: 47 * time.Second, inUnit: true}}, e.queue.settled)
+	assert.Len(t, e.queue.claims, 1, "later rows and batches wait for the next run")
+}
+
+func TestEmailDeliveryJob_rateLimitAtAttemptCapIsDropped(t *testing.T) {
+	e := newDeliveryEnv(t, []usecase.ClaimedEmail{codeEmail(t, "a", usecase.MaxDeliveryAttempts), noticeEmail(t, "b")})
+	e.sender.err = fakeRateLimit{delay: time.Second}
+
+	require.NoError(t, e.job.Run(t.Context()))
+
+	assert.Len(t, e.sender.sent, 1, "the final 429 attempt happened before it was dropped")
+	assert.Equal(t, []settled{{op: "finish", id: "a", claim: "claim-a", inUnit: true}}, e.queue.settled)
+	assert.Contains(t, e.logs.String(), `"dropped":1`)
+	assert.Len(t, e.queue.claims, 1)
+}
+
+func TestEmailDeliveryJob_rateLimitDelayIsFlooredByBackoff(t *testing.T) {
+	e := newDeliveryEnv(t, []usecase.ClaimedEmail{codeEmail(t, "a", 1)})
+	e.sender.err = fakeRateLimit{delay: time.Second}
+
+	require.NoError(t, e.job.Run(t.Context()))
+
+	assert.Equal(t, []settled{{op: "retry", id: "a", claim: "claim-a", delay: usecase.DeliveryBackoff(1), inUnit: true}}, e.queue.settled)
+}
+
+func TestEmailDeliveryJob_permanentProviderErrorFinishesWithoutRetry(t *testing.T) {
+	e := newDeliveryEnv(t, []usecase.ClaimedEmail{codeEmail(t, "a", 1)})
+	e.sender.err = fmt.Errorf("provider rejected: %w", usecase.ErrEmailPermanent)
+
+	require.NoError(t, e.job.Run(t.Context()))
+
+	assert.Equal(t, []settled{{op: "finish", id: "a", claim: "claim-a", inUnit: true}}, e.queue.settled)
+	assert.Contains(t, e.logs.String(), `"dropped":1`)
+	assert.NotContains(t, e.logs.String(), normalEmail)
+}
+
+func TestEmailDeliveryJob_serverErrorStopsBatch(t *testing.T) {
+	e := newDeliveryEnv(t, []usecase.ClaimedEmail{codeEmail(t, "a", 1), noticeEmail(t, "b")}, []usecase.ClaimedEmail{noticeEmail(t, "c")})
+	e.sender.err = fmt.Errorf("provider unavailable: %w", usecase.ErrEmailRetryableStopRun)
+
+	require.NoError(t, e.job.Run(t.Context()))
+
+	assert.Len(t, e.sender.sent, 1)
+	assert.Equal(t, []settled{{op: "retry", id: "a", claim: "claim-a", delay: usecase.DeliveryBackoff(1), inUnit: true}}, e.queue.settled)
+	assert.Len(t, e.queue.claims, 1)
 }
 
 // Bounded retries with exponential backoff; the last failed attempt drops the
