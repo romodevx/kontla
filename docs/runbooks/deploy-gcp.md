@@ -359,6 +359,13 @@ project; see [reminders §2](reminders.md).
 
 ### Email provider (Resend)
 
+> **Order on an environment that already runs workloads (staging today).** From story EM on,
+> the worker refuses to start outside `dev` without Resend, and Cloud Run refuses a revision
+> whose `kt-<env>-resend-api-key` has no version. So, per environment: (1) apply Terraform
+> (creates the empty secret and its worker-only IAM); (2) add the key version (step 5 below);
+> (3) only then merge the release that carries EM to `dev` (staging) or `main` (production) and
+> deploy the worker. Never merge or deploy EM before step 2 on that environment.
+
 Complete these steps independently for staging and production. The worker is the only
 service that receives `RESEND_API_KEY`; `EMAIL_PROVIDER=resend`, `EMAIL_FROM` and
 `EMAIL_DOMAIN` are plain worker environment settings. The secret value never belongs in

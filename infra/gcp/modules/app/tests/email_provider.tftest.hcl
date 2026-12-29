@@ -93,8 +93,8 @@ run "email_alerts_are_scoped_to_cloud_run" {
   }
 
   assert {
-    condition     = length(google_monitoring_alert_policy.email_provider["auth_failed"].alert_strategy[0].notification_rate_limit) == 0
-    error_message = "Every Resend authentication failure must be eligible to notify."
+    condition     = alltrue([for name, policy in google_monitoring_alert_policy.email_provider : length(policy.alert_strategy[0].notification_rate_limit) == 1]) && google_monitoring_alert_policy.email_provider["auth_failed"].alert_strategy[0].notification_rate_limit[0].period == "300s"
+    error_message = "Cloud Monitoring requires notification_rate_limit on log-match policies; auth failures notify at most every 5 minutes."
   }
 
   assert {
@@ -126,4 +126,13 @@ run "email_domain_required_when_workloads_are_created" {
   }
 
   expect_failures = [var.email_domain]
+}
+
+run "dropped_metric_matches_the_delivery_summary_log" {
+  command = plan
+
+  assert {
+    condition     = strcontains(google_logging_metric.email_dropped.filter, "jsonPayload.msg=\"auth email delivery finished\"") && !strcontains(google_logging_metric.email_dropped.filter, "jsonPayload.event=")
+    error_message = "The delivery summary log carries its text in msg (slog), not event."
+  }
 }
