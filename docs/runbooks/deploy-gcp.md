@@ -361,8 +361,11 @@ project; see [reminders §2](reminders.md).
 
 > **Order on an environment that already runs workloads (staging today).** From story EM on,
 > the worker refuses to start outside `dev` without Resend, and Cloud Run refuses a revision
-> whose `kt-<env>-resend-api-key` has no version. So, per environment: (1) apply Terraform
-> (creates the empty secret and its worker-only IAM); (2) add the key version (step 5 below);
+> whose `kt-<env>-resend-api-key` has no version. So, per environment: (1) create only the
+> secret and its worker-only IAM with a targeted apply (a full apply would also roll the worker
+> onto the empty secret and fail):
+> `terraform apply -target='module.app.google_secret_manager_secret.this["resend-api-key"]' -target='module.app.google_secret_manager_secret_iam_member.accessor["resend-api-key/worker"]'`;
+> (2) add the key version (step 5 below), then run the full plan/apply;
 > (3) only then merge the release that carries EM to `dev` (staging) or `main` (production) and
 > deploy the worker. Never merge or deploy EM before step 2 on that environment.
 
