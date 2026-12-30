@@ -43,3 +43,7 @@ node_modules/
 crash.log
 infra/gcp/**/terraform.tfvars
 infra/gcp/**/backend.hcl
+
+# Store assets: intermediate renders and the regenerable zip (store-assets/build.sh)
+/store-assets/_build/
+/store-assets/kontla-store-assets.zip
