@@ -14,6 +14,7 @@ import 'package:kontla/l10n/app_localizations.dart';
 
 import 'fake_flags_repository.dart';
 import 'flag_variants.dart';
+import 'store_capture.dart';
 
 /// Logical size of every golden (PLAN-redesign-cobalto §2): 390×844, drawn
 /// at device pixel ratio 1 so a golden pixel is a logical pixel.
@@ -111,9 +112,11 @@ Future<void> pumpGolden(
   List<Override> overrides = const [],
   GoldenWrap? wrap,
 }) async {
+  final store = storeCapture;
+  final ratio = store?.pixelRatio ?? 1;
   tester.view
-    ..physicalSize = goldenSize
-    ..devicePixelRatio = 1;
+    ..physicalSize = (store?.logicalSize ?? goldenSize) * ratio
+    ..devicePixelRatio = ratio;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
@@ -123,7 +126,10 @@ Future<void> pumpGolden(
         ),
         ...overrides,
       ],
-      child: _GoldenApp(golden: golden, screen: wrap?.call(screen) ?? screen),
+      child: RepaintBoundary(
+        key: store == null ? null : storeBoundaryKey,
+        child: _GoldenApp(golden: golden, screen: wrap?.call(screen) ?? screen),
+      ),
     ),
   );
   await tester.pumpAndSettle();
