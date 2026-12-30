@@ -35,7 +35,7 @@ const List<_Shot> _shots = [
   ),
   (
     file: '02-escanear-factura',
-    raw: 'ai_review_light_x1_0',
+    raw: 'ai_review_clean_light_x1_0',
     headline: 'Toma foto a tu factura y se llena sola',
   ),
   (
@@ -98,15 +98,6 @@ const List<_Target> _targets = [
     deviceWidth: 0.80,
     deviceTop: 0.19,
     cornerRadius: 0.12,
-  ),
-  (
-    dir: 'apple/ipad-13',
-    rawDevice: 'ipad',
-    size: Size(2064, 2752),
-    headlineScale: 0.052,
-    deviceWidth: 0.82,
-    deviceTop: 0.17,
-    cornerRadius: 0.035,
   ),
   (
     dir: 'google-play/phone',
