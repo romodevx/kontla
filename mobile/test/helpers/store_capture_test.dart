@@ -7,10 +7,7 @@ void main() {
   group('StoreCapture.fromEnvironment', () {
     test('is off unless STORE_ASSETS=1', () {
       expect(StoreCapture.fromEnvironment(const {}), isNull);
-      expect(
-        StoreCapture.fromEnvironment(const {'STORE_ASSETS': '0'}),
-        isNull,
-      );
+      expect(StoreCapture.fromEnvironment(const {'STORE_ASSETS': '0'}), isNull);
     });
 
     test('draws a 6.1" iPhone at 3× into the default folder', () {
