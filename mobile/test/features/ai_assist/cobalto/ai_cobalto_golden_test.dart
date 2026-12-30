@@ -78,6 +78,17 @@ final Map<String, _State> _states = {
     arrange: null,
     ask: false,
   ),
+  'ai_review_clean': (
+    build: (scan) => _scanSheet(
+      scan
+        ..status = AiScanStatus.complete
+        ..result = aiDraftClean,
+    ),
+    sheet: true,
+    animate: true,
+    arrange: null,
+    ask: false,
+  ),
   'ai_scan_quota': (
     build: (scan) => _scanSheet(
       scan

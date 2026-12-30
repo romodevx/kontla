@@ -18,10 +18,8 @@ screens=(
 
 rm -rf "$build"
 cd "$mobile"
-for device in phone ipad; do
-  STORE_ASSETS=1 STORE_DEVICE="$device" flutter test --reporter=failures-only \
-    --plain-name "light, text ×1.0" "${screens[@]}"
-done
+STORE_ASSETS=1 flutter test --reporter=failures-only \
+  --plain-name "light, text ×1.0" "${screens[@]}"
 STORE_ASSETS=1 flutter test --reporter=failures-only test/store/
 
 cd "$here"
@@ -47,10 +45,9 @@ sips -z 512 512 "$icon" --out google-play/icon/play-icon-512.png >/dev/null
 cp "$build"/launch/*.png "$mobile/ios/Runner/Assets.xcassets/LaunchImage.imageset/"
 
 # Unframed screens, for the web page or press.
-mkdir -p raw/iphone raw/ipad
-for shot in inicio_payable ai_review ai_advice_grounded movements_todos como_se_calcula anual; do
+mkdir -p raw/iphone
+for shot in inicio_payable ai_review_clean ai_advice_grounded movements_todos como_se_calcula anual; do
   cp "$build/raw/phone/${shot}_light_x1_0.png" raw/iphone/
-  cp "$build/raw/ipad/${shot}_light_x1_0.png" raw/ipad/
 done
 
 # Checks: exact sizes and no alpha where the stores forbid it.
@@ -65,7 +62,6 @@ check() { # file width height alpha(yes|no|any)
 for f in apple/iphone-6.9/*.jpg; do check "$f" 1320 2868 no; done
 for f in apple/iphone-6.5/*.jpg; do check "$f" 1284 2778 no; done
 for f in apple/iphone-6.1/*.jpg; do check "$f" 1206 2622 no; done
-for f in apple/ipad-13/*.jpg; do check "$f" 2064 2752 no; done
 for f in google-play/phone/*.jpg; do check "$f" 1080 1920 no; done
 check google-play/feature-graphic-1024x500.jpg 1024 500 no
 check apple/icon/app-store-icon-1024.png 1024 1024 no
