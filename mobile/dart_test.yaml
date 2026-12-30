@@ -1,3 +1,4 @@
 # Test tags. `mock`: needs the Prism mock (make mock) and MOCK_API_URL; skipped otherwise.
 tags:
   mock:
+  store:
