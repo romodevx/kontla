@@ -209,6 +209,14 @@ const DocumentDraft aiDraft = DocumentDraft(
   ),
 );
 
+/// [aiDraft] read with high confidence on every field, as the store
+/// screenshot shows it (fictitious RFC).
+final DocumentDraft aiDraftClean = aiDraft.copyWith(
+  fields: aiDraft.fields.copyWith(
+    issuerRfc: const DraftString(value: 'PLU150312KT4', confidence: .94),
+  ),
+);
+
 /// [aiDraft] with a server warning, read as an income.
 final DocumentDraft aiDraftOtherForm = aiDraft.copyWith(
   direction: DocumentDraftDirection.income,

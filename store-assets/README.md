@@ -23,7 +23,8 @@ Specs revisadas en las páginas oficiales el 29 dic 2026.
 | Capturas iPhone 6.1" | `apple/iphone-6.1/01…06.jpg` (1206×2622) | App Store → tu versión → "Vista previa y capturas de pantalla" → iPhone. **Es el tamaño que Apple pide hoy como obligatorio.** |
 | Capturas iPhone 6.9" | `apple/iphone-6.9/*.jpg` (1320×2868) | Mismo lugar, pestaña 6.9". Opcional: si no las subes, Apple usa las de 6.5". |
 | Capturas iPhone 6.5" | `apple/iphone-6.5/*.jpg` (1284×2778) | Mismo lugar, pestaña 6.5". Opcional. |
-| Capturas iPad 13" | `apple/ipad-13/*.jpg` (2064×2752) | **Solo si la app se publica también para iPad.** Hoy el proyecto dice iPhone + iPad. Si lanzamos solo iPhone, no se suben. |
+
+La app se publica solo para iPhone, así que Apple no pide capturas de iPad.
 
 Reglas de Apple: de 1 a 10 capturas por tamaño, en JPG o PNG, sin transparencia. El video de
 vista previa es opcional y no lo incluimos.
@@ -67,5 +68,5 @@ Ya están aplicados al proyecto, no se suben a ninguna tienda:
 
 ## Pantallas sin marco
 
-`raw/iphone` y `raw/ipad` traen las pantallas solas, sin teléfono ni texto, para la página web,
+`raw/iphone` trae las pantallas solas, sin teléfono ni texto, para la página web,
 redes o prensa.

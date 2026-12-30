@@ -10,8 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// screens at a store device's size and pixel ratio and write each image to
 /// [outputDir] instead of comparing it (`store-assets/build.sh`).
 ///
-/// `STORE_DEVICE` picks the device: `phone` (default, 390×844 at 3×) or
-/// `ipad` (1032×1376 at 2×, the 13" iPad).
+/// `STORE_DEVICE` picks the device; only `phone` (the default, 390×844 at
+/// 3×) is drawn, since the app ships for iPhone only.
 class StoreCapture {
   /// Creates a capture mode for one device.
   const new({
@@ -33,17 +33,11 @@ class StoreCapture {
         pixelRatio: 3,
         outputDir: '$root/$device',
       ),
-      'ipad' => StoreCapture(
-        device: device,
-        logicalSize: const Size(1032, 1376),
-        pixelRatio: 2,
-        outputDir: '$root/$device',
-      ),
-      _ => throw ArgumentError.value(device, 'STORE_DEVICE', 'phone or ipad'),
+      _ => throw ArgumentError.value(device, 'STORE_DEVICE', 'only phone'),
     };
   }
 
-  /// `phone` or `ipad`.
+  /// The device drawn: `phone`.
   final String device;
 
   /// The screen's size in logical pixels.
